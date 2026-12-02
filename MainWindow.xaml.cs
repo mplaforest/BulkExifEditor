@@ -160,11 +160,22 @@ public partial class MainWindow : Window
 
         string latText = click.Lat.ToString(CultureInfo.InvariantCulture);
         string lonText = click.Lng.ToString(CultureInfo.InvariantCulture);
+        bool onlyFillEmpty = OnlyFillEmptyCheckBox.IsChecked == true;
         var errors = new List<string>();
         int applied = 0;
+        int skipped = 0;
 
         foreach (var entry in targets)
         {
+            // A map click sets both Latitude and Longitude together - only treat a file
+            // as "already has a value" (and thus skip it) if it already has BOTH, so a
+            // file with just one of the two still gets completed rather than left half-set.
+            if (onlyFillEmpty && EntryHasValue(entry, ExifTag.GPSLatitude) && EntryHasValue(entry, ExifTag.GPSLongitude))
+            {
+                skipped++;
+                continue;
+            }
+
             try
             {
                 var (latProp, latRef) = PropertyBuilder.BuildGpsCoordinate(ExifTag.GPSLatitude, latText);
@@ -191,6 +202,7 @@ public partial class MainWindow : Window
 
         ShowStatus(targets.Count > 1
             ? $"Set location to {click.Lat:0.######}, {click.Lng:0.######} for {applied} of {targets.Count} file(s)."
+                + (skipped > 0 ? $" ({skipped} already had a location, skipped)" : "")
             : $"Set location to {click.Lat:0.######}, {click.Lng:0.######}.");
 
         if (errors.Count > 0)
