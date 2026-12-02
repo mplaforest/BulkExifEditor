@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -936,6 +937,41 @@ public partial class MainWindow : Window
                 "Find and replace errors", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
+    private void LowercaseExtensions_Click(object sender, RoutedEventArgs e)
+    {
+        if (Files.Count == 0)
+        {
+            MessageBox.Show(this, "Add some files first.", "No files loaded");
+            return;
+        }
+
+        var errors = new List<string>();
+        int renamed = 0;
+
+        // Applies to every loaded file, same as Find and Replace - files whose extension
+        // is already lowercase are simply left alone, so there's no need to pre-select
+        // just the ones that need fixing.
+        foreach (var entry in Files.ToList())
+        {
+            string ext = Path.GetExtension(entry.FileName);
+            string lowerExt = ext.ToLowerInvariant();
+            if (ext == lowerExt) continue;
+
+            string newName = Path.GetFileNameWithoutExtension(entry.FileName) + lowerExt;
+            string? error = entry.Rename(newName);
+            if (error != null)
+                errors.Add($"{entry.FileName}: {error}");
+            else
+                renamed++;
+        }
+
+        ShowStatus($"Lowercase extensions: renamed {renamed} file(s).");
+
+        if (errors.Count > 0)
+            MessageBox.Show(this, "Some files could not be renamed:\n" + string.Join("\n", errors),
+                "Lowercase extensions errors", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
     private void SelectAll_Click(object sender, RoutedEventArgs e)
     {
         FileListBox.SelectAll();
@@ -1543,5 +1579,59 @@ public partial class MainWindow : Window
         if (errors.Count > 0)
             MessageBox.Show(this, "Some files had problems:\n" + string.Join("\n", errors),
                 "Remove tag errors", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private void FixSoftwareField_Click(object sender, RoutedEventArgs e)
+    {
+        var targets = SelectedEntries;
+        if (targets.Count == 0)
+        {
+            MessageBox.Show(this, "Select a file first.", "No file selected");
+            return;
+        }
+
+        bool multi = targets.Count > 1;
+        var errors = new List<string>();
+        int applied = 0;
+        int skipped = 0;
+
+        foreach (var entry in targets)
+        {
+            if (!entry.Image.Properties.Contains(ExifTag.Software) ||
+                (entry.Image.Properties.Get(ExifTag.Software).ToString() ?? "")
+                    .IndexOf("Adobe Photoshop", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                skipped++;
+                continue;
+            }
+
+            try
+            {
+                entry.Image.Properties.Set(new ExifAscii(ExifTag.Software, "Mark LaForest", Encoding.UTF8));
+                entry.IsDirty = true;
+
+                // Always save immediately, same as CommitRowEdit - see its comment for why.
+                SaveWithRetry(entry);
+                entry.IsDirty = false;
+
+                applied++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{entry.FileName}: {ex.Message}");
+            }
+        }
+
+        RefreshCurrentTags();
+
+        ShowStatus(multi
+            ? $"Fixed Software field on {applied} of {targets.Count} file(s)."
+                + (skipped > 0 ? $" ({skipped} didn't mention Adobe Photoshop, skipped)" : "")
+            : applied > 0 ? "Software field fixed."
+                : "Didn't mention Adobe Photoshop - left unchanged.");
+
+        if (errors.Count > 0)
+            MessageBox.Show(this, "Some files had problems:\n" + string.Join("\n", errors),
+                "Fix Software field errors", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 }

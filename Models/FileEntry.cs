@@ -309,18 +309,34 @@ public class FileEntry : INotifyPropertyChanged
         if (newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return "Filename contains invalid characters.";
 
-        if (string.Equals(newName, FileName, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(newName, FileName, StringComparison.Ordinal))
             return null;
 
         string dir = Path.GetDirectoryName(FilePath) ?? "";
         string newPath = Path.Combine(dir, newName);
 
-        if (File.Exists(newPath))
+        // On Windows the filesystem is case-insensitive, so a name that differs only by
+        // case (e.g. "UPPER.JPG" -> "UPPER.jpg") refers to the SAME file, not a collision -
+        // skip the existence check and go through a temporary intermediate name below,
+        // since a direct File.Move between two paths that differ only by case is a no-op
+        // on most filesystems and wouldn't actually update the stored casing.
+        bool caseOnlyChange = string.Equals(newPath, FilePath, StringComparison.OrdinalIgnoreCase);
+
+        if (!caseOnlyChange && File.Exists(newPath))
             return $"A file named \"{newName}\" already exists in this folder.";
 
         try
         {
-            MoveWithRetry(FilePath, newPath);
+            if (caseOnlyChange)
+            {
+                string tempPath = Path.Combine(dir, Guid.NewGuid().ToString("N") + Path.GetExtension(newPath));
+                MoveWithRetry(FilePath, tempPath);
+                MoveWithRetry(tempPath, newPath);
+            }
+            else
+            {
+                MoveWithRetry(FilePath, newPath);
+            }
         }
         catch (Exception ex)
         {

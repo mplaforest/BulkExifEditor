@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v3.0.13" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v3.0.14" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <conv:PlaceholderVisibilityConverter x:Key="PlaceholderVisibilityConverter"/>
@@ -121,6 +121,7 @@
                     <Button Content="Find and Replace" Padding="8,4" Margin="0,0,6,0" Click="FindReplace_Click"/>
                     <Button Content="Select All" Padding="8,4" Margin="0,0,6,0" Click="SelectAll_Click"/>
                     <Button Content="Remove Selected" Padding="8,4" Margin="0,0,6,0" Click="RemoveFiles_Click"/>
+                    <Button Content="Lowercase Extensions" Padding="8,4" Margin="0,0,6,0" Click="LowercaseExtensions_Click"/>
                     <TextBlock x:Name="SelectedCountText" VerticalAlignment="Center" Foreground="Gray"/>
                 </StackPanel>
             </Grid>
@@ -205,7 +206,8 @@
 
                 <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
                     <Button Content="Add Tag..." Padding="8,4" Margin="0,0,6,0" Click="AddTag_Click"/>
-                    <Button Content="Remove Selected Tag(s)" Padding="8,4" Click="RemoveTag_Click"/>
+                    <Button Content="Remove Selected Tag(s)" Padding="8,4" Margin="0,0,6,0" Click="RemoveTag_Click"/>
+                    <Button Content="Fix Software Field" Padding="8,4" Click="FixSoftwareField_Click"/>
                 </StackPanel>
             </Grid>
             </Grid>
