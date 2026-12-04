@@ -389,9 +389,16 @@ public partial class MainWindow : Window
         await LoadFilesAsync(files);
     }
 
-    private void FileListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    private void PreviewImage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (FileListBox.SelectedItem is not FileEntry entry) return;
+        // Image (unlike Control-derived elements such as the old ListBox) has no built-in
+        // MouseDoubleClick event, so double-click is detected manually via ClickCount here.
+        if (e.ClickCount != 2) return;
+
+        // Opens whatever file is actually shown in the Preview panel right now - that's
+        // _previewDisplayedEntry, not necessarily _currentEntry, since hovering a different
+        // thumbnail temporarily peeks at it there (see ShowPreviewFor/Thumbnail_MouseEnter).
+        if (_previewDisplayedEntry is not { } entry) return;
 
         try
         {
@@ -421,8 +428,15 @@ public partial class MainWindow : Window
     // this base on every adjustment instead of re-decoding the file from disk each time.
     private BitmapSource? _currentPreviewBase;
 
+    // Whichever file is actually shown in the Preview panel right now - the fixed/selected
+    // one, or a different one being temporarily hover-peeked. Used by
+    // PreviewImage_MouseDoubleClick so double-clicking always opens whatever's visible.
+    private FileEntry? _previewDisplayedEntry;
+
     private void ShowPreviewFor(FileEntry? entry)
     {
+        _previewDisplayedEntry = entry;
+
         if (entry == null)
         {
             _currentPreviewBase = null;
@@ -578,6 +592,24 @@ public partial class MainWindow : Window
     {
         _hoverTimer?.Stop();
         ShowPreviewFor(_currentEntry);
+    }
+
+    // A plain mouse click into a TextBox that doesn't have focus yet does two things in
+    // WPF: it focuses the control (firing GotFocus, where SelectAll below runs), and then,
+    // as part of the SAME click, places a bare caret at the clicked character position -
+    // which runs AFTER GotFocus and silently undoes the SelectAll. The net effect: clicking
+    // into a different row's filename to switch to it, then immediately typing, inserts the
+    // new characters into the MIDDLE of that row's existing name instead of replacing it
+    // (exactly the "renaming the wrong file" / "text inserted where I click" bug report).
+    // Standard WPF fix: intercept the click before the TextBox's own default handling runs,
+    // focus+select-all ourselves, and mark it handled so the default caret placement never
+    // happens.
+    private void FileNameEditor_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not TextBox tb || tb.IsKeyboardFocusWithin) return;
+        e.Handled = true;
+        tb.Focus();
+        tb.SelectAll();
     }
 
     private void FileNameEditor_GotFocus(object sender, RoutedEventArgs e)

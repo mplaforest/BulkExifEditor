@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v3.0.14" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v3.0.15" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <conv:PlaceholderVisibilityConverter x:Key="PlaceholderVisibilityConverter"/>
@@ -34,24 +34,23 @@
             <ProgressBar x:Name="LoadingProgressBar" Height="16" Minimum="0"/>
         </StackPanel>
 
-        <!-- Main content: file list + tags on top, preview + map below -->
+        <!-- Main content: file list + tags on top, preview + edit + map below. File list
+             and Preview share column 0 (and its splitters), so they always line up and
+             resize together regardless of how the user drags either splitter. -->
         <Grid Grid.Row="2">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="12"/>
                 <RowDefinition Height="380"/>
             </Grid.RowDefinitions>
-
-            <!-- Top: file list | tag grid -->
-            <Grid Grid.Row="0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="480"/>
+                <ColumnDefinition Width="560" MinWidth="420"/>
                 <ColumnDefinition Width="12"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <!-- File list -->
-            <Grid Grid.Column="0" Margin="0,0,6,0">
+            <Grid Grid.Row="0" Grid.Column="0" Margin="0,0,6,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -61,7 +60,6 @@
                            Text="Files (drag and drop files/folders here, or drag selected files out to another app - multi-select to edit tags across all of them at once)"/>
                 <ListBox x:Name="FileListBox" SelectionMode="Extended"
                          SelectionChanged="FileListBox_SelectionChanged"
-                         MouseDoubleClick="FileListBox_MouseDoubleClick"
                          PreviewMouseLeftButtonDown="FileListBox_PreviewMouseLeftButtonDown"
                          PreviewMouseLeftButtonUp="FileListBox_PreviewMouseLeftButtonUp"
                          PreviewMouseMove="FileListBox_PreviewMouseMove"
@@ -82,10 +80,17 @@
                                 <!-- Always-live editable filename, same pattern as the tag grid's
                                      Value column - click in, type, commit on LostFocus/Enter. The
                                      * column is Auto, so this TextBox stretches to fill whatever
-                                     room the file list panel has. -->
+                                     room the file list panel has. PreviewMouseLeftButtonDown takes
+                                     over focusing+select-all on the FIRST click into an unfocused
+                                     box - see FileNameEditor_PreviewMouseLeftButtonDown for why this
+                                     is needed (TextBox's own default click handling otherwise
+                                     places a bare caret afterward, silently undoing GotFocus's
+                                     SelectAll, so the next keystroke inserts into the middle of
+                                     this row's existing name instead of replacing it). -->
                                 <TextBox Grid.Column="1" Text="{Binding FileName, Mode=OneWay}"
                                          BorderThickness="0" Background="Transparent"
                                          VerticalAlignment="Center" Padding="0"
+                                         PreviewMouseLeftButtonDown="FileNameEditor_PreviewMouseLeftButtonDown"
                                          GotFocus="FileNameEditor_GotFocus"
                                          LostFocus="FileNameEditor_LostFocus"
                                          PreviewKeyDown="FileNameEditor_PreviewKeyDown"/>
@@ -116,20 +121,23 @@
                 </ListBox>
                 </DockPanel>
 
-                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
-                    <Button Content="Rename Selected" Padding="8,4" Margin="0,0,6,0" Click="BulkRename_Click"/>
-                    <Button Content="Find and Replace" Padding="8,4" Margin="0,0,6,0" Click="FindReplace_Click"/>
-                    <Button Content="Select All" Padding="8,4" Margin="0,0,6,0" Click="SelectAll_Click"/>
-                    <Button Content="Remove Selected" Padding="8,4" Margin="0,0,6,0" Click="RemoveFiles_Click"/>
-                    <Button Content="Lowercase Extensions" Padding="8,4" Margin="0,0,6,0" Click="LowercaseExtensions_Click"/>
-                    <TextBlock x:Name="SelectedCountText" VerticalAlignment="Center" Foreground="Gray"/>
-                </StackPanel>
+                <!-- WrapPanel (not a horizontal StackPanel) so a narrower file-list column
+                     wraps extra buttons onto a second line instead of clipping them off the
+                     right edge. -->
+                <WrapPanel Grid.Row="1" Margin="0,2,0,0">
+                    <Button Content="Rename Selected" Padding="8,4" Margin="0,4,6,0" Click="BulkRename_Click"/>
+                    <Button Content="Find and Replace" Padding="8,4" Margin="0,4,6,0" Click="FindReplace_Click"/>
+                    <Button Content="Select All" Padding="8,4" Margin="0,4,6,0" Click="SelectAll_Click"/>
+                    <Button Content="Remove Selected" Padding="8,4" Margin="0,4,6,0" Click="RemoveFiles_Click"/>
+                    <Button Content="Lowercase Extensions" Padding="8,4" Margin="0,4,6,0" Click="LowercaseExtensions_Click"/>
+                    <TextBlock x:Name="SelectedCountText" VerticalAlignment="Center" Foreground="Gray" Margin="0,4,0,0"/>
+                </WrapPanel>
             </Grid>
 
-            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
+            <GridSplitter Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
             <!-- Right side: tag grid + bulk panel -->
-            <Grid Grid.Column="2" Margin="6,0,0,0">
+            <Grid Grid.Row="0" Grid.Column="2" Margin="6,0,0,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -204,58 +212,62 @@
                     </DataGrid>
                 </DockPanel>
 
-                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
-                    <Button Content="Add Tag..." Padding="8,4" Margin="0,0,6,0" Click="AddTag_Click"/>
-                    <Button Content="Remove Selected Tag(s)" Padding="8,4" Margin="0,0,6,0" Click="RemoveTag_Click"/>
-                    <Button Content="Fix Software Field" Padding="8,4" Click="FixSoftwareField_Click"/>
+                <WrapPanel Grid.Row="1" Margin="0,2,0,0">
+                    <Button Content="Add Tag..." Padding="8,4" Margin="0,4,6,0" Click="AddTag_Click"/>
+                    <Button Content="Remove Selected Tag(s)" Padding="8,4" Margin="0,4,6,0" Click="RemoveTag_Click"/>
+                    <Button Content="Fix Software Field" Padding="8,4" Margin="0,4,0,0" Click="FixSoftwareField_Click"/>
+                </WrapPanel>
+            </Grid>
+
+            <GridSplitter Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>
+
+            <!-- Preview: hovering a thumbnail in the file list for 1 second shows a larger
+                 version here (see Thumbnail_MouseEnter/Leave in MainWindow.xaml.cs). Also
+                 shows the live result of the Edit panel's sliders for the selected file.
+                 Shares column 0 with the file list above (same column, same width) so the
+                 two panels always line up. -->
+            <DockPanel Grid.Row="2" Grid.Column="0" Margin="0,0,6,0">
+                <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap" Text="Preview (double-click the image to open it in your default photo viewer)"/>
+                <!-- Rotates the selected file(s) losslessly via the EXIF Orientation tag
+                     (see FileEntry.Rotate) - no pixels are touched, so this is instant and
+                     never degrades the image, unlike a real re-encode. -->
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                    <Button Content="&#x21BA;" FontSize="18" Padding="8,2" Margin="0,0,6,0"
+                            Click="RotateLeft_Click" ToolTip="Rotate Left 90°"/>
+                    <Button Content="&#x21BB;" FontSize="18" Padding="8,2" Margin="0,0,6,0"
+                            Click="RotateRight_Click" ToolTip="Rotate Right 90°"/>
+                    <Button Content="180°" FontSize="12" Padding="8,4"
+                            Click="Rotate180_Click" ToolTip="Rotate 180°"/>
                 </StackPanel>
-            </Grid>
-            </Grid>
+                <Grid x:Name="PreviewHost">
+                    <TextBlock x:Name="PreviewPlaceholderText" Text="Hover over a thumbnail to preview"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="Gray" FontStyle="Italic" TextWrapping="Wrap" TextAlignment="Center"/>
+                    <!-- Double-click opens this file in whatever the system's default .jpg
+                         viewer is - moved here from the file list (where double-clicking a
+                         row was easy to trigger by accident while renaming it). -->
+                    <Image x:Name="PreviewImage" Stretch="Uniform" Visibility="Collapsed"
+                           MouseLeftButtonDown="PreviewImage_MouseLeftButtonDown" Cursor="Hand"/>
+                </Grid>
+            </DockPanel>
 
-            <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>
+            <GridSplitter Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
-            <!-- Bottom: preview | edit | map -->
-            <Grid Grid.Row="2">
+            <!-- Edit + Map, nested here since this region still needs its own internal split
+                 (col0 above is now shared with the file list, not part of this split). -->
+            <Grid Grid.Row="2" Grid.Column="2" Margin="6,0,0,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="12"/>
                     <ColumnDefinition Width="340"/>
                     <ColumnDefinition Width="12"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-
-                <!-- Preview: hovering a thumbnail in the file list for 1 second shows a larger
-                     version here (see Thumbnail_MouseEnter/Leave in MainWindow.xaml.cs). Also
-                     shows the live result of the Edit panel's sliders for the selected file. -->
-                <DockPanel Grid.Column="0" Margin="0,0,6,0">
-                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap" Text="Preview"/>
-                    <!-- Rotates the selected file(s) losslessly via the EXIF Orientation tag
-                         (see FileEntry.Rotate) - no pixels are touched, so this is instant and
-                         never degrades the image, unlike a real re-encode. -->
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                        <Button Content="&#x21BA;" FontSize="18" Padding="8,2" Margin="0,0,6,0"
-                                Click="RotateLeft_Click" ToolTip="Rotate Left 90°"/>
-                        <Button Content="&#x21BB;" FontSize="18" Padding="8,2" Margin="0,0,6,0"
-                                Click="RotateRight_Click" ToolTip="Rotate Right 90°"/>
-                        <Button Content="180°" FontSize="12" Padding="8,4"
-                                Click="Rotate180_Click" ToolTip="Rotate 180°"/>
-                    </StackPanel>
-                    <Grid x:Name="PreviewHost">
-                        <TextBlock x:Name="PreviewPlaceholderText" Text="Hover over a thumbnail to preview"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="Gray" FontStyle="Italic" TextWrapping="Wrap" TextAlignment="Center"/>
-                        <Image x:Name="PreviewImage" Stretch="Uniform" Visibility="Collapsed"/>
-                    </Grid>
-                </DockPanel>
-
-                <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
                 <!-- Edit: Light/Color/Effects sliders for the selected file, applied live to
                      the Preview panel. Nothing here is saved until the Save button is clicked
                      (see PhotoEditState/PhotoAdjustments/FileEntry.SaveEdit). DataContext is set
                      in code (UpdatePreview et al.) to the selected file, so {Binding Edit} below
                      resolves to its PhotoEditState and everything inside binds directly to it. -->
-                <DockPanel x:Name="EditPanelRoot" Grid.Column="2" Margin="6,0,6,0">
+                <DockPanel x:Name="EditPanelRoot" Grid.Column="0" Margin="0,0,6,0">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" Text="Edit"/>
 
                     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
@@ -435,11 +447,11 @@
                     </ScrollViewer>
                 </DockPanel>
 
-                <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="LightGray"/>
+                <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
                 <!-- Map: shows a pin for each currently-selected file that has GPS
                      coordinates, kept in sync via UpdateMap() in MainWindow.xaml.cs. -->
-                <DockPanel Grid.Column="4" Margin="6,0,0,0">
+                <DockPanel Grid.Column="2" Margin="6,0,0,0">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap" Text="Map"/>
                     <TextBlock x:Name="MapUnavailableText" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="DarkRed"
                                Visibility="Collapsed" Margin="0,0,0,4"
