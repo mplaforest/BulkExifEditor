@@ -41,7 +41,7 @@
     // fires for clicks on open map area - sent to the C# host via WebMessageReceived.
     map.addListener('click', function(e) {
       if (window.chrome && window.chrome.webview) {
-        window.chrome.webview.postMessage({ lat: e.latLng.lat(), lng: e.latLng.lng() });
+        window.chrome.webview.postMessage({ type: 'setLocation', lat: e.latLng.lat(), lng: e.latLng.lng() });
       }
     });
   }
@@ -70,6 +70,7 @@
       markers.push(m);
       bounds.extend(pos);
       hasAny = true;
+      m.addListener('click', function() { selectFile(p.Name); });
     });
 
     var pendingGeocodes = guesses.length;
@@ -90,11 +91,20 @@
           markers.push(m);
           bounds.extend(pos);
           hasAny = true;
+          m.addListener('click', function() { selectFile(g.Name); });
         }
         pendingGeocodes--;
         if (pendingGeocodes === 0) finishPlacement(bounds, hasAny);
       });
     });
+  }
+
+  // Clicking an existing pin (real GPS or guessed-from-filename) selects that file in
+  // the main list instead of setting its location, so the two gestures don't collide.
+  function selectFile(name) {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({ type: 'selectFile', name: name });
+    }
   }
 
   function resolveGuess(query, callback) {

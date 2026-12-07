@@ -132,26 +132,42 @@ public partial class MainWindow : Window
         }
     }
 
-    private record MapClickMessage(double Lat, double Lng);
+    private record MapMessage(string? Type, double Lat, double Lng, string? Name);
 
-    // Fired when map.html's click listener posts a clicked lat/lng back to C#. Sets
-    // GPSLatitude/GPSLongitude (and their Ref tags) on every currently selected file,
-    // mirroring the "edits apply to all selected files" behavior used everywhere else
-    // in this app (CommitRowEdit, AddTag_Click, etc.) rather than just the template file.
+    // Fired when map.html posts a message back to C# - either clicking open map area
+    // (sets GPSLatitude/GPSLongitude on every selected file, after confirmation) or
+    // clicking an existing pin (selects that file in the list instead).
     private void MapView_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        MapClickMessage? click;
+        MapMessage? msg;
         try
         {
-            click = JsonSerializer.Deserialize<MapClickMessage>(e.WebMessageAsJson,
+            msg = JsonSerializer.Deserialize<MapMessage>(e.WebMessageAsJson,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         }
         catch
         {
             return;
         }
-        if (click == null) return;
+        if (msg == null) return;
 
+        if (msg.Type == "selectFile")
+        {
+            if (msg.Name == null) return;
+            var match = Files.FirstOrDefault(f => f.FileName == msg.Name);
+            if (match == null) return;
+
+            FileListBox.SelectedItem = match;
+            FileListBox.ScrollIntoView(match);
+            return;
+        }
+
+        if (msg.Type != "setLocation") return;
+        HandleMapSetLocation(msg.Lat, msg.Lng);
+    }
+
+    private void HandleMapSetLocation(double lat, double lng)
+    {
         var targets = SelectedEntries;
         if (targets.Count == 0)
         {
@@ -159,19 +175,38 @@ public partial class MainWindow : Window
             return;
         }
 
-        string latText = click.Lat.ToString(CultureInfo.InvariantCulture);
-        string lonText = click.Lng.ToString(CultureInfo.InvariantCulture);
+        string latText = lat.ToString(CultureInfo.InvariantCulture);
+        string lonText = lng.ToString(CultureInfo.InvariantCulture);
         bool onlyFillEmpty = OnlyFillEmptyCheckBox.IsChecked == true;
+
+        // A map click sets both Latitude and Longitude together - only treat a file as
+        // "already has a value" (and thus skip it) if it already has BOTH, so a file with
+        // just one of the two still gets completed rather than left half-set.
+        bool WouldSkip(FileEntry entry) =>
+            onlyFillEmpty && EntryHasValue(entry, ExifTag.GPSLatitude) && EntryHasValue(entry, ExifTag.GPSLongitude);
+
+        int toChange = targets.Count(e => !WouldSkip(e));
+        if (toChange == 0)
+        {
+            ShowStatus($"Set location: all {targets.Count} selected file(s) already had a location - none changed.");
+            return;
+        }
+
+        var result = MessageBox.Show(this,
+            toChange > 1
+                ? $"Set location to {lat:0.######}, {lng:0.######} for {toChange} selected file(s)?"
+                : $"Set location to {lat:0.######}, {lng:0.######}?",
+            "Confirm location change", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (result != MessageBoxResult.Yes) return;
+
         var errors = new List<string>();
         int applied = 0;
         int skipped = 0;
+        var undoEntries = new List<(FileEntry Entry, List<TagSnapshot> Snapshots)>();
 
         foreach (var entry in targets)
         {
-            // A map click sets both Latitude and Longitude together - only treat a file
-            // as "already has a value" (and thus skip it) if it already has BOTH, so a
-            // file with just one of the two still gets completed rather than left half-set.
-            if (onlyFillEmpty && EntryHasValue(entry, ExifTag.GPSLatitude) && EntryHasValue(entry, ExifTag.GPSLongitude))
+            if (WouldSkip(entry))
             {
                 skipped++;
                 continue;
@@ -179,6 +214,12 @@ public partial class MainWindow : Window
 
             try
             {
+                var snapshots = new List<TagSnapshot>
+                {
+                    CaptureTag(entry, ExifTag.GPSLatitude), CaptureTag(entry, ExifTag.GPSLatitudeRef),
+                    CaptureTag(entry, ExifTag.GPSLongitude), CaptureTag(entry, ExifTag.GPSLongitudeRef),
+                };
+
                 var (latProp, latRef) = PropertyBuilder.BuildGpsCoordinate(ExifTag.GPSLatitude, latText);
                 var (lonProp, lonRef) = PropertyBuilder.BuildGpsCoordinate(ExifTag.GPSLongitude, lonText);
                 entry.Image.Properties.Set(latProp);
@@ -191,6 +232,7 @@ public partial class MainWindow : Window
                 entry.IsDirty = false;
                 entry.RefreshGpsStatus();
                 applied++;
+                undoEntries.Add((entry, snapshots));
             }
             catch (Exception ex)
             {
@@ -198,13 +240,15 @@ public partial class MainWindow : Window
             }
         }
 
+        PushUndo("map location change", undoEntries);
+
         RefreshCurrentTags();
         UpdateMap();
 
         ShowStatus(targets.Count > 1
-            ? $"Set location to {click.Lat:0.######}, {click.Lng:0.######} for {applied} of {targets.Count} file(s)."
+            ? $"Set location to {lat:0.######}, {lng:0.######} for {applied} of {targets.Count} file(s)."
                 + (skipped > 0 ? $" ({skipped} already had a location, skipped)" : "")
-            : $"Set location to {click.Lat:0.######}, {click.Lng:0.######}.");
+            : $"Set location to {lat:0.######}, {lng:0.######}.");
 
         if (errors.Count > 0)
             MessageBox.Show(this, "Some files had problems:\n" + string.Join("\n", errors),
@@ -1018,6 +1062,97 @@ public partial class MainWindow : Window
         return !string.IsNullOrWhiteSpace(text);
     }
 
+    // --- Undo (Ctrl+Z) ---
+    // Covers every EXIF tag write in the app: inline grid edits, Add Tag, Remove Tag, Fix
+    // Software Field, and map-click location sets. Deliberately does NOT cover renames,
+    // rotations, or the photo-editing panel - those are separate, already-reversible-by-
+    // other-means operations (Revert button, re-rename, re-rotate) and adding them here
+    // would mean snapshotting file paths/pixels too, a much bigger feature than "undo my
+    // last tag edit."
+
+    private readonly record struct TagSnapshot(ExifTag Tag, ExifProperty? Prior);
+
+    private sealed class UndoAction
+    {
+        public required string Description;
+        public required List<(FileEntry Entry, List<TagSnapshot> Snapshots)> Entries;
+    }
+
+    private readonly List<UndoAction> _undoStack = new();
+    private const int MaxUndoDepth = 50;
+
+    // Captures a tag's current value (or "didn't exist") BEFORE it gets overwritten, so
+    // Undo can put it back exactly - including removing the tag again if it didn't exist
+    // before this edit added it.
+    private static TagSnapshot CaptureTag(FileEntry entry, ExifTag tag) =>
+        new(tag, entry.Image.Properties.Contains(tag) ? entry.Image.Properties.Get(tag) : null);
+
+    private void PushUndo(string description, List<(FileEntry Entry, List<TagSnapshot> Snapshots)> entries)
+    {
+        if (entries.Count == 0) return;
+        _undoStack.Add(new UndoAction { Description = description, Entries = entries });
+        if (_undoStack.Count > MaxUndoDepth) _undoStack.RemoveAt(0);
+    }
+
+    private void UndoLastChange()
+    {
+        if (_undoStack.Count == 0)
+        {
+            ShowStatus("Nothing to undo.");
+            return;
+        }
+
+        var action = _undoStack[^1];
+        _undoStack.RemoveAt(_undoStack.Count - 1);
+
+        var errors = new List<string>();
+        foreach (var (entry, snapshots) in action.Entries)
+        {
+            try
+            {
+                foreach (var snap in snapshots)
+                {
+                    if (snap.Prior == null)
+                        entry.Image.Properties.Remove(snap.Tag);
+                    else
+                        entry.Image.Properties.Set(snap.Prior);
+                }
+                entry.IsDirty = true;
+
+                SaveWithRetry(entry);
+                entry.IsDirty = false;
+                entry.RefreshGpsStatus();
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{entry.FileName}: {ex.Message}");
+            }
+        }
+
+        RefreshCurrentTags();
+        UpdateMap();
+        ShowStatus($"Undid: {action.Description}.");
+
+        if (errors.Count > 0)
+            MessageBox.Show(this, "Some files had problems while undoing:\n" + string.Join("\n", errors),
+                "Undo errors", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    // Ctrl+Z here undoes the last EXIF tag change (see UndoLastChange above) - but a
+    // TextBox has its own built-in Ctrl+Z for in-progress typed text, which should take
+    // priority while there's actually something for it to undo, so a typo fix doesn't
+    // accidentally yank back an already-saved change instead.
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Z || Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (ShouldDeferToTextBoxUndo()) return;
+
+        e.Handled = true;
+        UndoLastChange();
+    }
+
+    private static bool ShouldDeferToTextBoxUndo() => Keyboard.FocusedElement is TextBox { CanUndo: true };
+
     // DateTimeOriginal (when the photo was actually taken) if present; falls back to the
     // file's own last-write time for files with no such EXIF tag.
     private static DateTime GetCaptureDate(FileEntry entry)
@@ -1416,6 +1551,7 @@ public partial class MainWindow : Window
 
         bool onlyFillEmpty = OnlyFillEmptyCheckBox.IsChecked == true;
         int skipped = 0;
+        var undoEntries = new List<(FileEntry Entry, List<TagSnapshot> Snapshots)>();
 
         foreach (var entry in targets)
         {
@@ -1444,6 +1580,9 @@ public partial class MainWindow : Window
 
             try
             {
+                var snapshots = new List<TagSnapshot> { CaptureTag(entry, row.Tag) };
+                if (refProp != null) snapshots.Add(CaptureTag(entry, refProp.Tag));
+
                 entry.Image.Properties.Set(newProp);
                 if (refProp != null) entry.Image.Properties.Set(refProp);
                 entry.IsDirty = true;
@@ -1457,12 +1596,15 @@ public partial class MainWindow : Window
                 entry.RefreshGpsStatus();
 
                 applied++;
+                undoEntries.Add((entry, snapshots));
             }
             catch (Exception ex)
             {
                 saveErrors.Add($"{entry.FileName}: {ex.Message}");
             }
         }
+
+        PushUndo($"{row.Name} edit", undoEntries);
 
         if (applied == 0)
         {
@@ -1526,6 +1668,7 @@ public partial class MainWindow : Window
         var errors = new List<string>();
         int applied = 0;
         int skipped = 0;
+        var undoEntries = new List<(FileEntry Entry, List<TagSnapshot> Snapshots)>();
 
         foreach (var entry in targets)
         {
@@ -1537,6 +1680,8 @@ public partial class MainWindow : Window
 
             try
             {
+                var snapshot = CaptureTag(entry, dlg.ResultTag);
+
                 // Set() replaces any existing entry for this tag and adds it if not
                 // present - safe for both "add new" and "overwrite existing" in one call.
                 // Built fresh per file rather than reusing dlg.Result across files.
@@ -1550,6 +1695,7 @@ public partial class MainWindow : Window
                 entry.RefreshGpsStatus();
 
                 applied++;
+                undoEntries.Add((entry, new List<TagSnapshot> { snapshot }));
             }
             catch (Exception ex)
             {
@@ -1557,6 +1703,7 @@ public partial class MainWindow : Window
             }
         }
 
+        PushUndo("Add Tag", undoEntries);
         RefreshCurrentTags();
 
         ShowStatus(multi
@@ -1580,11 +1727,14 @@ public partial class MainWindow : Window
         bool multi = targets.Count > 1;
         var errors = new List<string>();
         int applied = 0;
+        var undoEntries = new List<(FileEntry Entry, List<TagSnapshot> Snapshots)>();
 
         foreach (var entry in targets)
         {
             try
             {
+                var snapshots = selectedRows.Select(row => CaptureTag(entry, row.Tag)).ToList();
+
                 foreach (var row in selectedRows)
                     entry.Image.Properties.Remove(row.Tag);
 
@@ -1596,6 +1746,7 @@ public partial class MainWindow : Window
                 entry.RefreshGpsStatus();
 
                 applied++;
+                undoEntries.Add((entry, snapshots));
             }
             catch (Exception ex)
             {
@@ -1603,6 +1754,7 @@ public partial class MainWindow : Window
             }
         }
 
+        PushUndo("Remove Tag(s)", undoEntries);
         RefreshCurrentTags(); // restores a blank placeholder row for GPS tags, if applicable
 
         ShowStatus(multi
@@ -1626,6 +1778,7 @@ public partial class MainWindow : Window
         var errors = new List<string>();
         int applied = 0;
         int skipped = 0;
+        var undoEntries = new List<(FileEntry Entry, List<TagSnapshot> Snapshots)>();
 
         foreach (var entry in targets)
         {
@@ -1639,6 +1792,8 @@ public partial class MainWindow : Window
 
             try
             {
+                var snapshot = CaptureTag(entry, ExifTag.Software);
+
                 entry.Image.Properties.Set(new ExifAscii(ExifTag.Software, "Mark LaForest", Encoding.UTF8));
                 entry.IsDirty = true;
 
@@ -1647,6 +1802,7 @@ public partial class MainWindow : Window
                 entry.IsDirty = false;
 
                 applied++;
+                undoEntries.Add((entry, new List<TagSnapshot> { snapshot }));
             }
             catch (Exception ex)
             {
@@ -1654,6 +1810,7 @@ public partial class MainWindow : Window
             }
         }
 
+        PushUndo("Fix Software Field", undoEntries);
         RefreshCurrentTags();
 
         ShowStatus(multi
