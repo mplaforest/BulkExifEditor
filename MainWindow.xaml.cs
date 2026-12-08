@@ -379,6 +379,27 @@ public partial class MainWindow : Window
             row.IsSelected = true;
     }
 
+    private async void RemoteCreateFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteClient == null) return;
+
+        var dialog = new RemoteRenameWindow("", "New Folder", "Folder name:") { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+
+        string path = CombineRemotePath(_remotePath, dialog.ResultNewName);
+        try
+        {
+            await _remoteClient.CreateDirectoryAsync(path);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not create folder \"{dialog.ResultNewName}\": {ex.Message}", "New Folder", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        await RequestRemoteRefreshAsync();
+    }
+
     private async void RemoteRename_Click(object sender, RoutedEventArgs e)
     {
         if (_remoteClient == null || RemoteListBox.SelectedItem is not RemoteEntryItem item || item.Name == "..") return;

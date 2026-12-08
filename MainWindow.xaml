@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.8" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.9" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -326,6 +326,7 @@
                              toggle now, not duplicated here. -->
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
                             <Button Content="&#x2B06;" Padding="8,4" ToolTip="Up" Click="RemoteUp_Click"/>
+                            <Button Content="New Folder..." Padding="8,4" Margin="6,0,0,0" Click="RemoteCreateFolder_Click"/>
                         </StackPanel>
                         <!-- Clickable breadcrumb - each path segment navigates to that
                              segment's directory when clicked (see
@@ -353,15 +354,17 @@
                                     <GridViewColumn Header="" Width="28">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
-                                                <!-- Two overlapping glyphs, not one recolored via Foreground -
+                                                <!-- Two overlapping visuals, not one recolored via Foreground -
                                                      the folder/page emoji (Icon) is a color glyph that ignores
-                                                     Foreground entirely, so a monochrome "Segoe MDL2 Assets"
-                                                     folder glyph (which DOES respect Foreground) is shown
-                                                     instead for directories. -->
+                                                     Foreground entirely. For directories, a hand-drawn solid
+                                                     flat folder silhouette (not a font glyph - the Segoe MDL2
+                                                     "Folder" glyph this replaced renders at an angled/3D lean,
+                                                     not the plain upright solid folder shape asked for) is
+                                                     filled Goldenrod instead. -->
                                                 <Grid>
-                                                    <TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="13"
-                                                               Foreground="Goldenrod"
-                                                               Visibility="{Binding IsDirectory, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                    <Path Data="M1,3 L1,13 L15,13 L15,5 L7,5 L5,3 Z" Fill="Goldenrod"
+                                                          Stretch="Uniform" Width="15" Height="12"
+                                                          Visibility="{Binding IsDirectory, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                                     <TextBlock Text="{Binding Icon}" FontSize="13"
                                                                Visibility="{Binding IsFile, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                                 </Grid>

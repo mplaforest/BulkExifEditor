@@ -35,6 +35,8 @@ public interface IRemoteFileClient : IDisposable
 
     Task DeleteAsync(string path, bool isDirectory);
 
+    Task CreateDirectoryAsync(string path);
+
     // newName is just the new leaf name (no path) - stays in the same directory as path.
     Task RenameAsync(string path, string newName);
 }
@@ -122,6 +124,12 @@ public sealed class FtpRemoteClient : IRemoteFileClient
         await _client.Rename(path, dir + "/" + newName);
     }
 
+    public async Task CreateDirectoryAsync(string path)
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        await _client.CreateDirectory(path);
+    }
+
     public void Dispose() => _client?.Dispose();
 }
 
@@ -191,6 +199,12 @@ public sealed class SftpRemoteClient : IRemoteFileClient
         int lastSlash = path.TrimEnd('/').LastIndexOf('/');
         string dir = lastSlash <= 0 ? "" : path[..lastSlash];
         _client.RenameFile(path, dir + "/" + newName);
+    });
+
+    public Task CreateDirectoryAsync(string path) => Task.Run(() =>
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        _client.CreateDirectory(path);
     });
 
     public void Dispose() => _client?.Dispose();
