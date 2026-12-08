@@ -32,6 +32,11 @@ public interface IRemoteFileClient : IDisposable
     // instance, so real parallelism needs real separate connections, not just separate
     // Tasks sharing one.
     Task<IRemoteFileClient> CloneAsync();
+
+    Task DeleteAsync(string path, bool isDirectory);
+
+    // newName is just the new leaf name (no path) - stays in the same directory as path.
+    Task RenameAsync(string path, string newName);
 }
 
 public static class RemoteFileClientFactory
@@ -102,6 +107,21 @@ public sealed class FtpRemoteClient : IRemoteFileClient
         return clone;
     }
 
+    public async Task DeleteAsync(string path, bool isDirectory)
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        if (isDirectory) await _client.DeleteDirectory(path);
+        else await _client.DeleteFile(path);
+    }
+
+    public async Task RenameAsync(string path, string newName)
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        int lastSlash = path.TrimEnd('/').LastIndexOf('/');
+        string dir = lastSlash <= 0 ? "" : path[..lastSlash];
+        await _client.Rename(path, dir + "/" + newName);
+    }
+
     public void Dispose() => _client?.Dispose();
 }
 
@@ -157,6 +177,21 @@ public sealed class SftpRemoteClient : IRemoteFileClient
         await clone.ConnectAsync(_host, _port, _username, _password);
         return clone;
     }
+
+    public Task DeleteAsync(string path, bool isDirectory) => Task.Run(() =>
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        if (isDirectory) _client.DeleteDirectory(path);
+        else _client.DeleteFile(path);
+    });
+
+    public Task RenameAsync(string path, string newName) => Task.Run(() =>
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        int lastSlash = path.TrimEnd('/').LastIndexOf('/');
+        string dir = lastSlash <= 0 ? "" : path[..lastSlash];
+        _client.RenameFile(path, dir + "/" + newName);
+    });
 
     public void Dispose() => _client?.Dispose();
 

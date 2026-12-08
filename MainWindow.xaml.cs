@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -254,7 +255,7 @@ public partial class MainWindow : Window
         }
 
         _remotePath = path;
-        RemotePathText.Text = path;
+        UpdateRemotePathBreadcrumb(path);
 
         RemoteEntries.Clear();
         if (path != "/") RemoteEntries.Add(RemoteEntryItem.ParentDirectory());
@@ -323,7 +324,33 @@ public partial class MainWindow : Window
         await RemoteNavigateAsync(RemoteParentPath(_remotePath));
     }
 
-    private async void RemoteRefresh_Click(object sender, RoutedEventArgs e) => await RemoteNavigateAsync(_remotePath);
+    // Builds the clickable path breadcrumb - each segment (and a leading root "/") is its
+    // own Hyperlink that navigates to that segment's cumulative path when clicked, e.g.
+    // clicking "website" in "/public_html/website/uploads/pending" navigates to
+    // "/public_html/website".
+    private void UpdateRemotePathBreadcrumb(string path)
+    {
+        RemotePathText.Inlines.Clear();
+
+        var rootLink = new Hyperlink(new Run("/")) { Tag = "/" };
+        rootLink.Click += RemotePathSegment_Click;
+        RemotePathText.Inlines.Add(rootLink);
+
+        string cumulative = "";
+        foreach (var segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            cumulative += "/" + segment;
+            var link = new Hyperlink(new Run(segment)) { Tag = cumulative };
+            link.Click += RemotePathSegment_Click;
+            RemotePathText.Inlines.Add(link);
+            RemotePathText.Inlines.Add(new Run("/"));
+        }
+    }
+
+    private async void RemotePathSegment_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Hyperlink { Tag: string path }) await RemoteNavigateAsync(path);
+    }
 
     private void RemoteDisconnect_Click(object sender, RoutedEventArgs e)
     {
@@ -339,6 +366,58 @@ public partial class MainWindow : Window
         TagsPanelRoot.Visibility = Visibility.Visible;
         TagsButtonRow.Visibility = Visibility.Visible;
         ShowStatus("Disconnected.");
+    }
+
+    // Right-clicking a row doesn't select it by default in a ListView, so without this the
+    // context menu would act on whatever was selected before (or nothing) rather than the
+    // item actually under the cursor.
+    private void RemoteListBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FindAncestor<ListViewItem>(e.OriginalSource as DependencyObject) is { } row)
+            row.IsSelected = true;
+    }
+
+    private async void RemoteRename_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteClient == null || RemoteListBox.SelectedItem is not RemoteEntryItem item || item.Name == "..") return;
+
+        var dialog = new RemoteRenameWindow(item.Name) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.ResultNewName == item.Name) return;
+
+        string path = CombineRemotePath(_remotePath, item.Name);
+        try
+        {
+            await _remoteClient.RenameAsync(path, dialog.ResultNewName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not rename \"{item.Name}\": {ex.Message}", "Rename", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        await RequestRemoteRefreshAsync();
+    }
+
+    private async void RemoteDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteClient == null || RemoteListBox.SelectedItem is not RemoteEntryItem item || item.Name == "..") return;
+
+        string kind = item.IsDirectory ? "folder" : "file";
+        var confirm = MessageBox.Show(this, $"Delete {kind} \"{item.Name}\"?", "Delete", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        string path = CombineRemotePath(_remotePath, item.Name);
+        try
+        {
+            await _remoteClient.DeleteAsync(path, item.IsDirectory);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not delete \"{item.Name}\": {ex.Message}", "Delete", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        await RequestRemoteRefreshAsync();
     }
 
     private void RemoteListBox_DragEnter(object sender, DragEventArgs e)
@@ -1567,8 +1646,16 @@ public partial class MainWindow : Window
     // TextBox has its own built-in Ctrl+Z for in-progress typed text, which should take
     // priority while there's actually something for it to undo, so a typo fix doesn't
     // accidentally yank back an already-saved change instead.
-    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F5)
+        {
+            if (_remoteClient == null) return;
+            e.Handled = true;
+            await RequestRemoteRefreshAsync();
+            return;
+        }
+
         if (e.Key != Key.Z || Keyboard.Modifiers != ModifierKeys.Control) return;
         if (ShouldDeferToTextBoxUndo()) return;
 

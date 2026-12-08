@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.5" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.6" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -314,11 +314,16 @@
                         <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,4" TextWrapping="Wrap">
                             <Run Text="Remote ("/><Run x:Name="RemoteProtocolText" Text="FTP"/><Run Text=") - drag files here to upload"/>
                         </TextBlock>
+                        <!-- Refresh is F5 (see Window_PreviewKeyDown) rather than a button;
+                             Disconnect lives only on the login bar's Connect/Disconnect
+                             toggle now, not duplicated here. -->
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button Content="Up" Padding="8,4" Margin="0,0,6,0" Click="RemoteUp_Click"/>
-                            <Button Content="Refresh" Padding="8,4" Margin="0,0,6,0" Click="RemoteRefresh_Click"/>
-                            <Button Content="Disconnect" Padding="8,4" Click="RemoteDisconnect_Click"/>
+                            <Button Content="Up" Padding="8,4" Click="RemoteUp_Click"/>
                         </StackPanel>
+                        <!-- Clickable breadcrumb - each path segment navigates to that
+                             segment's directory when clicked (see
+                             UpdateRemotePathBreadcrumb/RemotePathSegment_Click). Populated in
+                             code rather than bound to a single Text string. -->
                         <TextBlock x:Name="RemotePathText" DockPanel.Dock="Top" FontFamily="Consolas" Foreground="Gray"
                                    TextWrapping="Wrap" Margin="0,0,0,6"/>
                         <TextBlock x:Name="RemoteStatusText" DockPanel.Dock="Top" Foreground="DarkRed"
@@ -328,7 +333,14 @@
                              to line up, same idiom as Explorer's Details view. -->
                         <ListView x:Name="RemoteListBox" AllowDrop="True"
                                   Drop="RemoteListBox_Drop" DragEnter="RemoteListBox_DragEnter"
-                                  MouseDoubleClick="RemoteListBox_MouseDoubleClick">
+                                  MouseDoubleClick="RemoteListBox_MouseDoubleClick"
+                                  PreviewMouseRightButtonDown="RemoteListBox_PreviewMouseRightButtonDown">
+                            <ListView.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Rename..." Click="RemoteRename_Click"/>
+                                    <MenuItem Header="Delete" Click="RemoteDelete_Click"/>
+                                </ContextMenu>
+                            </ListView.ContextMenu>
                             <ListView.View>
                                 <GridView>
                                     <GridViewColumn Header="" Width="28">
