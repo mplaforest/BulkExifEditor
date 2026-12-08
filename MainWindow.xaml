@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.3" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.4" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -20,6 +20,9 @@
 
         <!-- Toolbar -->
         <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="FtpButton" Content="FTP/SFTP..." Padding="8,4" Click="FtpButton_Click"/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="AddFilesButton" Content="Add Files..." Padding="8,4" Margin="0,0,6,0" Click="AddFiles_Click"/>
                 <Button x:Name="AddFolderButton" Content="Add Folder..." Padding="8,4" Click="AddFolder_Click"/>
@@ -49,13 +52,15 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- FTP/SFTP login bar - always visible (not a toggleable flyout), spans the
-                 full width above both the file list and tags/remote panels. Protocol is
-                 inferred from the port (22 = SFTP, anything else = FTP) rather than a radio
-                 button; FTPS is auto-negotiated by FluentFTP when the server offers a
-                 certificate, so there's no separate encryption toggle either. -->
-            <Border Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,0,0,8"
-                    Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
+            <!-- FTP/SFTP login bar - hidden until the FTP/SFTP toolbar button is clicked,
+                 but once shown it stays visible even after connecting (only the button
+                 toggles it, connecting/disconnecting never does) - spans the full width
+                 above both the file list and tags/remote panels. Protocol is inferred from
+                 the port (22 = SFTP, anything else = FTP) rather than a radio button; FTPS
+                 is auto-negotiated by FluentFTP when the server offers a certificate, so
+                 there's no separate encryption toggle either. -->
+            <Border x:Name="FtpLoginPanel" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,0,0,8"
+                    Visibility="Collapsed" Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
                 <StackPanel>
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
@@ -353,7 +358,7 @@
                     <Border Grid.Row="1" BorderBrush="Gray" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Text="Upload Progress" Margin="0,0,0,4"/>
-                            <ListView x:Name="UploadProgressListView">
+                            <ListView x:Name="UploadProgressListView" ScrollViewer.VerticalScrollBarVisibility="Auto">
                                 <ListView.View>
                                     <GridView>
                                         <GridViewColumn Header="File" Width="200" DisplayMemberBinding="{Binding FileName}"/>

@@ -76,14 +76,24 @@ public partial class MainWindow : Window
     // RemoteBrowserPanelRoot replaces TagsPanelRoot/TagsButtonRow entirely while connected
     // (see FtpConnect_Click/RemoteDisconnect_Click) rather than showing alongside them -
     // tag editing and remote browsing were never asked to coexist, and swapping the whole
-    // panel keeps the two feature sets from needing to fight over space. The login bar
-    // itself is always visible (not a toggleable flyout) - ConnectionStatusLight is the
-    // sole at-a-glance connected/not-connected indicator now.
+    // panel keeps the two feature sets from needing to fight over space. The login bar is
+    // hidden until the toolbar's FTP/SFTP button is clicked, but once shown it stays
+    // visible even after connecting (only the toolbar button hides it again - connecting/
+    // disconnecting never does). ConnectionStatusLight is the at-a-glance connected
+    // indicator; the Connect button itself also doubles as Disconnect once connected.
 
     private IRemoteFileClient? _remoteClient;
     private RemoteProtocol _remoteProtocol;
     private string _remotePath = "/";
     private readonly ObservableCollection<RemoteEntryItem> RemoteEntries = new();
+
+    private void FtpButton_Click(object sender, RoutedEventArgs e)
+    {
+        FtpLoginPanel.Visibility = FtpLoginPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        if (FtpLoginPanel.Visibility == Visibility.Visible) FtpHostBox.Focus();
+    }
 
     // Populates the Quick Connect dropdown at startup (the login bar is always visible,
     // there's no "opening the flyout" moment to do this at anymore) - called once from
@@ -147,6 +157,15 @@ public partial class MainWindow : Window
 
     private async void FtpConnect_Click(object sender, RoutedEventArgs e)
     {
+        // The button doubles as Disconnect once connected, rather than needing a separate
+        // button in the login bar - the remote browser panel's own Disconnect button still
+        // works too, both go through RemoteDisconnect_Click.
+        if (_remoteClient != null)
+        {
+            RemoteDisconnect_Click(sender, e);
+            return;
+        }
+
         FtpLoginStatusText.Visibility = Visibility.Collapsed;
 
         string host = FtpHostBox.Text.Trim();
@@ -163,12 +182,6 @@ public partial class MainWindow : Window
         // connection ends up encrypted (FTPS) is auto-negotiated based on whether the
         // server offers a certificate - see FtpRemoteClient.ConnectAsync's AutoConnect()).
         var protocol = port == 22 ? RemoteProtocol.Sftp : RemoteProtocol.Ftp;
-
-        // Reconnecting while already connected to something else - tear down the old
-        // connection first rather than leaking it (the login bar staying visible after
-        // connecting means Connect can legitimately be clicked again to switch servers).
-        _remoteClient?.Dispose();
-        _remoteClient = null;
 
         FtpConnectButton.IsEnabled = false;
         ShowStatus($"Connecting to {host}...");
@@ -211,6 +224,7 @@ public partial class MainWindow : Window
 
         ConnectionStatusLight.Fill = Brushes.LimeGreen;
         ConnectionStatusLight.ToolTip = $"Connected to {host}";
+        FtpConnectButton.Content = "Disconnect";
         RemoteProtocolText.Text = protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP";
 
         TagsPanelRoot.Visibility = Visibility.Collapsed;
@@ -320,6 +334,7 @@ public partial class MainWindow : Window
 
         ConnectionStatusLight.Fill = Brushes.Red;
         ConnectionStatusLight.ToolTip = "Not connected";
+        FtpConnectButton.Content = "Connect";
         RemoteBrowserPanelRoot.Visibility = Visibility.Collapsed;
         TagsPanelRoot.Visibility = Visibility.Visible;
         TagsButtonRow.Visibility = Visibility.Visible;
