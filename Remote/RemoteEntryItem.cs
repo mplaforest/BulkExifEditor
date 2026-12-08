@@ -1,5 +1,3 @@
-using System.Windows.Media;
-
 namespace ExifBatchEditor.Remote;
 
 // Thin display wrapper around RemoteEntry (plus the synthetic ".." parent-directory
@@ -13,8 +11,13 @@ public class RemoteEntryItem
     public DateTime? Modified { get; init; }
     public string Permissions { get; init; } = "";
 
+    // The colored folder/page emoji (used by MainWindow.xaml's Icon cell template only for
+    // the file glyph now - color emoji glyphs bake in their own fixed colors and ignore a
+    // TextBlock's Foreground, so a monochrome "Segoe MDL2 Assets" glyph is used instead for
+    // the folder icon, which CAN be recolored. This property is kept simple/unchanged for
+    // the file case rather than split into two differently-typed properties.
     public string Icon => IsDirectory ? "\U0001F4C1" : "\U0001F4C4"; // folder / page emoji
-    public Brush NameBrush => IsDirectory ? Brushes.Goldenrod : Brushes.Black;
+    public bool IsFile => !IsDirectory;
     public string SizeText => IsDirectory ? "" : FormatSize(Size);
     public string TypeText => IsDirectory ? "Folder" : TypeFromName(Name);
     public string ModifiedText => Modified?.ToString("yyyy-MM-dd HH:mm") ?? "";

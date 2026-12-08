@@ -79,10 +79,11 @@ public partial class MainWindow : Window
     // (see FtpConnect_Click/RemoteDisconnect_Click) rather than showing alongside them -
     // tag editing and remote browsing were never asked to coexist, and swapping the whole
     // panel keeps the two feature sets from needing to fight over space. The login bar is
-    // hidden until the toolbar's FTP/SFTP button is clicked, but once shown it stays
-    // visible even after connecting (only the toolbar button hides it again - connecting/
-    // disconnecting never does). ConnectionStatusLight is the at-a-glance connected
-    // indicator; the Connect button itself also doubles as Disconnect once connected.
+    // hidden until the toolbar's FTP/SFTP button is clicked, stays visible through a
+    // successful connect, and hides again on disconnect (so reconnecting needs the
+    // toolbar button again, same as the very first connect). ConnectionStatusLight is the
+    // at-a-glance connected indicator; the Connect button itself also doubles as
+    // Disconnect once connected.
 
     private IRemoteFileClient? _remoteClient;
     private RemoteProtocol _remoteProtocol;
@@ -160,8 +161,7 @@ public partial class MainWindow : Window
     private async void FtpConnect_Click(object sender, RoutedEventArgs e)
     {
         // The button doubles as Disconnect once connected, rather than needing a separate
-        // button in the login bar - the remote browser panel's own Disconnect button still
-        // works too, both go through RemoteDisconnect_Click.
+        // button - it's the only disconnect control now (see RemoteDisconnect_Click).
         if (_remoteClient != null)
         {
             RemoteDisconnect_Click(sender, e);
@@ -366,6 +366,7 @@ public partial class MainWindow : Window
         RemoteBrowserPanelRoot.Visibility = Visibility.Collapsed;
         TagsPanelRoot.Visibility = Visibility.Visible;
         TagsButtonRow.Visibility = Visibility.Visible;
+        FtpLoginPanel.Visibility = Visibility.Collapsed;
         ShowStatus("Disconnected.");
     }
 

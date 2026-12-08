@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.7" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.8" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -53,9 +53,9 @@
             </Grid.ColumnDefinitions>
 
             <!-- FTP/SFTP login bar - hidden until the FTP/SFTP toolbar button is clicked,
-                 but once shown it stays visible even after connecting (only the button
-                 toggles it, connecting/disconnecting never does) - spans the full width
-                 above both the file list and tags/remote panels. Protocol is inferred from
+                 stays visible through a successful connect, and hides again on disconnect
+                 (the toolbar button shows it again for a fresh connect) - spans the full
+                 width above both the file list and tags/remote panels. Protocol is inferred from
                  the port (22 = SFTP, anything else = FTP) rather than a radio button; FTPS
                  is auto-negotiated by FluentFTP when the server offers a certificate, so
                  there's no separate encryption toggle either. -->
@@ -353,19 +353,22 @@
                                     <GridViewColumn Header="" Width="28">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
-                                                <TextBlock Text="{Binding Icon}" FontSize="13"/>
+                                                <!-- Two overlapping glyphs, not one recolored via Foreground -
+                                                     the folder/page emoji (Icon) is a color glyph that ignores
+                                                     Foreground entirely, so a monochrome "Segoe MDL2 Assets"
+                                                     folder glyph (which DOES respect Foreground) is shown
+                                                     instead for directories. -->
+                                                <Grid>
+                                                    <TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                                               Foreground="Goldenrod"
+                                                               Visibility="{Binding IsDirectory, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                    <TextBlock Text="{Binding Icon}" FontSize="13"
+                                                               Visibility="{Binding IsFile, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                </Grid>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
-                                    <GridViewColumn Header="Name" Width="220">
-                                        <GridViewColumn.CellTemplate>
-                                            <DataTemplate>
-                                                <!-- Foreground (not just Icon) so a folder's whole name row
-                                                     reads clearly as a folder, not just its icon glyph. -->
-                                                <TextBlock Text="{Binding Name}" Foreground="{Binding NameBrush}"/>
-                                            </DataTemplate>
-                                        </GridViewColumn.CellTemplate>
-                                    </GridViewColumn>
+                                    <GridViewColumn Header="Name" Width="220" DisplayMemberBinding="{Binding Name}"/>
                                     <GridViewColumn Header="Size" Width="80" DisplayMemberBinding="{Binding SizeText}"/>
                                     <GridViewColumn Header="Type" Width="80" DisplayMemberBinding="{Binding TypeText}"/>
                                     <GridViewColumn Header="Modified" Width="130" DisplayMemberBinding="{Binding ModifiedText}"/>
