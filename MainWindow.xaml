@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.4" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.5" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -62,55 +62,54 @@
             <Border x:Name="FtpLoginPanel" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,0,0,8"
                     Visibility="Collapsed" Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
                 <StackPanel>
-                    <Grid Margin="0,0,0,8">
+                    <!-- Everything on one line: status light, Host/Port/Username/Password
+                         (+ eye toggle + Save checkbox), then Quick Connect, then Connect. -->
+                    <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="220"/>
+                            <ColumnDefinition Width="150"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="60"/>
+                            <ColumnDefinition Width="50"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="160"/>
-                            <ColumnDefinition Width="220"/>
-                        </Grid.ColumnDefinitions>
-                        <Ellipse x:Name="ConnectionStatusLight" Grid.Column="0" Width="14" Height="14" Fill="Red"
-                                 Margin="0,0,12,0" VerticalAlignment="Center" ToolTip="Not connected"/>
-                        <TextBlock Grid.Column="1" Text="Host:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="FtpHostBox" Grid.Column="2" Margin="0,0,12,0"/>
-                        <TextBlock Grid.Column="3" Text="Port:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="FtpPortBox" Grid.Column="4" Text="21" Margin="0,0,12,0"/>
-                        <TextBlock Grid.Column="5" Text="Username:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="FtpUsernameBox" Grid.Column="6" Margin="0,0,12,0"/>
-                        <ComboBox x:Name="SavedLoginsComboBox" Grid.Column="7" DisplayMemberPath="Label"
-                                  SelectionChanged="SavedLoginsComboBox_SelectionChanged"
-                                  ToolTip="Quick Connect - servers you've successfully connected to before"/>
-                    </Grid>
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="120"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="220"/>
+                            <ColumnDefinition Width="130"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="180"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Password:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <Ellipse x:Name="ConnectionStatusLight" Grid.Column="0" Width="14" Height="14" Fill="Red"
+                                 Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Not connected"/>
+                        <TextBlock Grid.Column="1" Text="Host:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="FtpHostBox" Grid.Column="2" Margin="0,0,10,0"/>
+                        <TextBlock Grid.Column="3" Text="Port:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="FtpPortBox" Grid.Column="4" Text="21" Margin="0,0,10,0"/>
+                        <TextBlock Grid.Column="5" Text="Username:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="FtpUsernameBox" Grid.Column="6" Margin="0,0,10,0"/>
+                        <TextBlock Grid.Column="7" Text="Password:" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <!-- PasswordBox and this mirror TextBox occupy the same cell, only one
                              ever visible - PasswordBox can't bind its Password property (by
                              design, for security), so the eye toggle copies the current value
                              across when switching between them rather than keeping both
                              permanently in sync. -->
-                        <Grid Grid.Column="1" Margin="0,0,6,0">
+                        <Grid Grid.Column="8" Margin="0,0,6,0">
                             <PasswordBox x:Name="FtpPasswordBox"/>
                             <TextBox x:Name="FtpPasswordVisibleBox" Visibility="Collapsed"/>
                         </Grid>
-                        <ToggleButton x:Name="ShowPasswordToggle" Grid.Column="2" Content="&#x1F441;"
-                                      Margin="0,0,16,0" Padding="6,2" FontSize="13"
+                        <ToggleButton x:Name="ShowPasswordToggle" Grid.Column="9" Content="&#x1F441;"
+                                      Margin="0,0,10,0" Padding="6,2" FontSize="13"
                                       Checked="ShowPasswordToggle_Changed" Unchecked="ShowPasswordToggle_Changed"
                                       ToolTip="Show/hide password"/>
-                        <CheckBox x:Name="RememberLoginCheckBox" Grid.Column="3" Content="Remember this login"
-                                  IsChecked="True" Margin="0,0,16,0" VerticalAlignment="Center"/>
-                        <Button x:Name="FtpConnectButton" Grid.Column="5" Content="Connect" Padding="8,4" Click="FtpConnect_Click"/>
+                        <CheckBox x:Name="RememberLoginCheckBox" Grid.Column="10" Content="Save"
+                                  IsChecked="True" Margin="0,0,10,0" VerticalAlignment="Center"
+                                  ToolTip="Remember this login (host/port/username/password) for next time"/>
+                        <ComboBox x:Name="SavedLoginsComboBox" Grid.Column="11" DisplayMemberPath="Label"
+                                  SelectionChanged="SavedLoginsComboBox_SelectionChanged"
+                                  ToolTip="Quick Connect - servers you've successfully connected to before"/>
+                        <Button x:Name="FtpConnectButton" Grid.Column="13" Content="Connect" Padding="8,4" Click="FtpConnect_Click"/>
                     </Grid>
                     <TextBlock x:Name="FtpLoginStatusText" Foreground="DarkRed" TextWrapping="Wrap" Visibility="Collapsed"/>
                 </StackPanel>
