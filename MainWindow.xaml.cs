@@ -17,6 +17,9 @@ using ExifBatchEditor.Imaging;
 using ExifBatchEditor.Models;
 using ExifLibrary;
 using Microsoft.Web.WebView2.Core;
+// Aliased (rather than a blanket "using Microsoft.VisualBasic.FileIO") because that
+// namespace's own SearchOption collides with System.IO.SearchOption used elsewhere here.
+using VbFileIO = Microsoft.VisualBasic.FileIO;
 
 namespace ExifBatchEditor;
 
@@ -456,6 +459,41 @@ public partial class MainWindow : Window
             MessageBox.Show(this, $"Could not open {entry.FileName}: {ex.Message}",
                 "Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private void DeletePhoto_Click(object sender, RoutedEventArgs e)
+    {
+        // Deletes whichever file is actually shown in the Preview panel right now - same
+        // "whatever's currently displayed" target as double-clicking it (see
+        // _previewDisplayedEntry's comment above).
+        if (_previewDisplayedEntry is not { } entry) return;
+
+        var result = MessageBox.Show(this,
+            $"Move \"{entry.FileName}\" to the Recycle Bin?",
+            "Delete photo", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (result != MessageBoxResult.Yes) return;
+
+        try
+        {
+            // Sends to the Recycle Bin rather than a permanent delete - OnlyErrorDialogs
+            // suppresses Explorer's own progress UI but still shows a real error dialog if
+            // the delete fails (e.g. the file is locked), rather than failing silently.
+            VbFileIO.FileSystem.DeleteFile(entry.FilePath, VbFileIO.UIOption.OnlyErrorDialogs, VbFileIO.RecycleOption.SendToRecycleBin);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not delete {entry.FileName}: {ex.Message}",
+                "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        Files.Remove(entry);
+        SetCurrentEntry(null);
+        CurrentTags.Clear();
+        UpdateMap();
+        ShowPreviewFor(null);
+        UpdateSelectedCountText();
+        ShowStatus($"Moved {entry.FileName} to the Recycle Bin.");
     }
 
     // --- Hover preview ---
