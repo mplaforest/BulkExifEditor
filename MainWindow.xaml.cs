@@ -37,6 +37,7 @@ public partial class MainWindow : Window
 
         FileListBox.ItemsSource = Files;
         TagGrid.ItemsSource = CurrentTags;
+        PopulateSavedLoginsComboBox();
 
         _editRecomputeTimer.Tick += (_, _) =>
         {
@@ -73,39 +74,27 @@ public partial class MainWindow : Window
 
     // --- FTP/SFTP ---
     // RemoteBrowserPanelRoot replaces TagsPanelRoot/TagsButtonRow entirely while connected
-    // (see FtpButton_Click/RemoteDisconnect_Click) rather than showing alongside them -
+    // (see FtpConnect_Click/RemoteDisconnect_Click) rather than showing alongside them -
     // tag editing and remote browsing were never asked to coexist, and swapping the whole
-    // panel keeps the two feature sets from needing to fight over space.
+    // panel keeps the two feature sets from needing to fight over space. The login bar
+    // itself is always visible (not a toggleable flyout) - ConnectionStatusLight is the
+    // sole at-a-glance connected/not-connected indicator now.
 
     private IRemoteFileClient? _remoteClient;
     private RemoteProtocol _remoteProtocol;
     private string _remotePath = "/";
     private readonly ObservableCollection<RemoteEntryItem> RemoteEntries = new();
 
-    private void FtpButton_Click(object sender, RoutedEventArgs e)
+    // Populates the Quick Connect dropdown at startup (the login bar is always visible,
+    // there's no "opening the flyout" moment to do this at anymore) - called once from
+    // the constructor. Auto-selects the most recent entry (see
+    // RemoteCredentialStore.SaveOrUpdate's most-recent-first ordering) for convenience,
+    // same as before, while still letting the user pick a different saved one.
+    private void PopulateSavedLoginsComboBox()
     {
-        if (_remoteClient != null)
-        {
-            var result = MessageBox.Show(this, "Disconnect from the FTP/SFTP server?",
-                "Disconnect", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (result == MessageBoxResult.Yes) RemoteDisconnect_Click(sender, e);
-            return;
-        }
-
-        bool opening = FtpLoginPanel.Visibility != Visibility.Visible;
-        FtpLoginPanel.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
-        if (!opening) return;
-
-        // Dropdown lists every server/user combo successfully connected to before, most
-        // recent first (see RemoteCredentialStore.SaveOrUpdate) - auto-selecting the top
-        // one pre-fills the form with the last-used login for convenience, same as the
-        // old single-saved-login behavior, while still letting the user pick a different
-        // saved one or leave it blank for a fresh server.
         var saved = RemoteCredentialStore.LoadAll();
         SavedLoginsComboBox.ItemsSource = saved;
         SavedLoginsComboBox.SelectedIndex = saved.Count > 0 ? 0 : -1;
-
-        FtpHostBox.Focus();
     }
 
     // PasswordBox deliberately doesn't support binding its Password property (security),
@@ -141,7 +130,6 @@ public partial class MainWindow : Window
     {
         if (SavedLoginsComboBox.SelectedItem is not SavedRemoteCredentials saved) return;
 
-        (saved.Protocol == RemoteProtocol.Sftp ? SftpProtocolRadio : FtpProtocolRadio).IsChecked = true;
         FtpHostBox.Text = saved.Host;
         FtpPortBox.Text = saved.Port.ToString();
         FtpUsernameBox.Text = saved.Username;
@@ -149,24 +137,6 @@ public partial class MainWindow : Window
         // decrypted, same as the old single-saved-login prefill's intent - a failed
         // decrypt means "re-enter the password," not "keep showing someone else's."
         SetCurrentPassword(RemoteCredentialStore.TryDecryptPassword(saved) ?? "");
-    }
-
-    private void ProtocolRadio_Checked(object sender, RoutedEventArgs e)
-    {
-        if (FtpPortBox == null) return; // fires once during InitializeComponent before the box exists
-        bool sftp = SftpProtocolRadio.IsChecked == true;
-        // Only replace the port if it still looks like the OTHER protocol's untouched
-        // default - leaves a genuinely custom port alone when just toggling the radio.
-        if (FtpPortBox.Text == (sftp ? "21" : "22"))
-            FtpPortBox.Text = sftp ? "22" : "21";
-
-        // FTPS only applies to FTP - SSH (SFTP) is always encrypted, nothing to toggle.
-        UseFtpsCheckBox.Visibility = sftp ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private void FtpLoginCancel_Click(object sender, RoutedEventArgs e)
-    {
-        FtpLoginPanel.Visibility = Visibility.Collapsed;
     }
 
     private void ShowFtpLoginError(string message)
@@ -189,21 +159,30 @@ public partial class MainWindow : Window
             return;
         }
 
-        var protocol = SftpProtocolRadio.IsChecked == true ? RemoteProtocol.Sftp : RemoteProtocol.Ftp;
+        // No protocol picker - port 22 is SSH/SFTP, anything else is FTP (whether that FTP
+        // connection ends up encrypted (FTPS) is auto-negotiated based on whether the
+        // server offers a certificate - see FtpRemoteClient.ConnectAsync's AutoConnect()).
+        var protocol = port == 22 ? RemoteProtocol.Sftp : RemoteProtocol.Ftp;
+
+        // Reconnecting while already connected to something else - tear down the old
+        // connection first rather than leaking it (the login bar staying visible after
+        // connecting means Connect can legitimately be clicked again to switch servers).
+        _remoteClient?.Dispose();
+        _remoteClient = null;
 
         FtpConnectButton.IsEnabled = false;
         ShowStatus($"Connecting to {host}...");
 
-        bool useEncryption = protocol == RemoteProtocol.Sftp || UseFtpsCheckBox.IsChecked == true;
-
         var client = RemoteFileClientFactory.Create(protocol);
         try
         {
-            await client.ConnectAsync(host, port, username, password, useEncryption);
+            await client.ConnectAsync(host, port, username, password);
         }
         catch (Exception ex)
         {
             client.Dispose();
+            ConnectionStatusLight.Fill = Brushes.Red;
+            ConnectionStatusLight.ToolTip = "Not connected";
             // A connect timeout (see RemoteFileClient's ConnectTimeout/ConnectionInfo.
             // Timeout) most often means the port/protocol combination is wrong - e.g.
             // SFTP picked for a host that only speaks FTP - rather than the server being
@@ -215,9 +194,8 @@ public partial class MainWindow : Window
                 ex.Message.Contains("establish", StringComparison.OrdinalIgnoreCase) ||
                 ex is TimeoutException || ex is System.Net.Sockets.SocketException;
             string hint = looksLikeTimeout
-                ? $" This often means {(protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP")} isn't actually " +
-                  $"what this host/port combination speaks - try switching to " +
-                  $"{(protocol == RemoteProtocol.Sftp ? "FTP" : "SFTP")} instead."
+                ? $" This often means port {port} isn't actually " +
+                  $"{(protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP")} on this server - double-check the port."
                 : "";
             ShowFtpLoginError($"Could not connect: {ex.Message}{hint}");
             ShowStatus("");
@@ -231,8 +209,8 @@ public partial class MainWindow : Window
         if (RememberLoginCheckBox.IsChecked == true)
             RemoteCredentialStore.SaveOrUpdate(protocol, host, port, username, password);
 
-        FtpLoginPanel.Visibility = Visibility.Collapsed;
-        FtpButton.Content = "FTP/SFTP (Connected)";
+        ConnectionStatusLight.Fill = Brushes.LimeGreen;
+        ConnectionStatusLight.ToolTip = $"Connected to {host}";
         RemoteProtocolText.Text = protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP";
 
         TagsPanelRoot.Visibility = Visibility.Collapsed;
@@ -340,7 +318,8 @@ public partial class MainWindow : Window
         RemoteEntries.Clear();
         RemoteListBox.ItemsSource = null;
 
-        FtpButton.Content = "FTP/SFTP...";
+        ConnectionStatusLight.Fill = Brushes.Red;
+        ConnectionStatusLight.ToolTip = "Not connected";
         RemoteBrowserPanelRoot.Visibility = Visibility.Collapsed;
         TagsPanelRoot.Visibility = Visibility.Visible;
         TagsButtonRow.Visibility = Visibility.Visible;
@@ -365,6 +344,8 @@ public partial class MainWindow : Window
     // drag-drop from hammering the server with dozens of parallel logins at once.
     private const int MaxConcurrentUploads = 4;
 
+    private readonly ObservableCollection<UploadItem> UploadItems = new();
+
     private async Task UploadDroppedFilesAsync(IEnumerable<string> paths)
     {
         if (_remoteClient == null) return;
@@ -373,14 +354,22 @@ public partial class MainWindow : Window
         var localFiles = paths.Where(File.Exists).ToList();
         if (localFiles.Count == 0) return;
 
-        long totalBytes = Math.Max(1, localFiles.Sum(p => new FileInfo(p).Length));
-        var uploadedBytesBox = new long[1];
         var uploadedCountBox = new int[1];
         var errors = new System.Collections.Concurrent.ConcurrentBag<string>();
 
-        UploadProgressBar.Maximum = totalBytes;
-        UploadProgressBar.Value = 0;
-        UploadProgressText.Text = $"Uploading 0 of {localFiles.Count} file(s)...";
+        // One row/progress bar PER FILE (not one shared bar) - with several files
+        // uploading at once over parallel connections, a single shared status line/bar
+        // was previously being overwritten by whichever file's callback fired last,
+        // making it look like uploads were stomping on each other.
+        UploadItems.Clear();
+        var itemsByPath = new Dictionary<string, UploadItem>();
+        foreach (var path in localFiles)
+        {
+            var item = new UploadItem(Path.GetFileName(path));
+            itemsByPath[path] = item;
+            UploadItems.Add(item);
+        }
+        UploadProgressListView.ItemsSource = UploadItems;
 
         // Open additional connections (up to MaxConcurrentUploads total, including the
         // primary) so files can actually transfer in parallel - both FluentFTP's and
@@ -404,20 +393,21 @@ public partial class MainWindow : Window
         {
             foreach (var path in files)
             {
-                string name = Path.GetFileName(path);
-                long lastReported = 0;
+                var item = itemsByPath[path];
+                string name = item.FileName;
+                long fileSize = Math.Max(1, new FileInfo(path).Length);
+                item.Status = "Uploading";
+
+                // Reports THIS file's own percentage only - no shared/aggregate counter to
+                // fight over, so this row is the only thing this callback ever touches.
                 var progress = new Progress<long>(current =>
-                {
-                    long delta = current - lastReported;
-                    lastReported = current;
-                    long newTotal = Interlocked.Add(ref uploadedBytesBox[0], delta);
-                    UploadProgressBar.Value = Math.Min(newTotal, UploadProgressBar.Maximum);
-                    UploadProgressText.Text = $"Uploading {name}... ({uploadedCountBox[0]} of {localFiles.Count} done)";
-                });
+                    item.ProgressPercent = Math.Min(100.0, current * 100.0 / fileSize));
 
                 try
                 {
                     await client.UploadFileAsync(path, _remotePath, name, progress);
+                    item.ProgressPercent = 100;
+                    item.Status = "Done";
                     Interlocked.Increment(ref uploadedCountBox[0]);
                     // Refresh the listing as soon as THIS file lands, rather than waiting
                     // for every parallel upload to finish - coalesced (see
@@ -427,6 +417,7 @@ public partial class MainWindow : Window
                 }
                 catch (Exception ex)
                 {
+                    item.Status = "Error";
                     errors.Add($"{name}: {ex.Message}");
                 }
             }
@@ -439,9 +430,6 @@ public partial class MainWindow : Window
         foreach (var extra in clients.Skip(1)) extra.Dispose();
 
         int uploaded = uploadedCountBox[0];
-        UploadProgressBar.Value = UploadProgressBar.Maximum;
-        UploadProgressText.Text = $"Uploaded {uploaded} of {localFiles.Count} file(s).";
-
         await RequestRemoteRefreshAsync();
         ShowStatus($"Uploaded {uploaded} of {localFiles.Count} file(s) to {_remotePath}" +
             (clients.Count > 1 ? $" using {clients.Count} parallel connections." : "."));

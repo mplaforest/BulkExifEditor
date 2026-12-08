@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.2" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.3" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -20,9 +20,6 @@
 
         <!-- Toolbar -->
         <DockPanel Grid.Row="0" Margin="0,0,0,8">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button x:Name="FtpButton" Content="FTP/SFTP..." Padding="8,4" Click="FtpButton_Click"/>
-            </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="AddFilesButton" Content="Add Files..." Padding="8,4" Margin="0,0,6,0" Click="AddFiles_Click"/>
                 <Button x:Name="AddFolderButton" Content="Add Folder..." Padding="8,4" Click="AddFolder_Click"/>
@@ -35,11 +32,13 @@
             <ProgressBar x:Name="LoadingProgressBar" Height="16" Minimum="0"/>
         </StackPanel>
 
-        <!-- Main content: file list + tags on top, preview + edit + map below. File list
-             and Preview share column 0 (and its splitters), so they always line up and
-             resize together regardless of how the user drags either splitter. -->
+        <!-- Main content: login bar spans the full width on its own row, file list + tags
+             below it, preview + edit + map below that. File list and Preview share column 0
+             (and its splitters), so they always line up and resize together regardless of
+             how the user drags either splitter. -->
         <Grid Grid.Row="2">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="12"/>
                 <RowDefinition Height="380"/>
@@ -50,162 +49,159 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
+            <!-- FTP/SFTP login bar - always visible (not a toggleable flyout), spans the
+                 full width above both the file list and tags/remote panels. Protocol is
+                 inferred from the port (22 = SFTP, anything else = FTP) rather than a radio
+                 button; FTPS is auto-negotiated by FluentFTP when the server offers a
+                 certificate, so there's no separate encryption toggle either. -->
+            <Border Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,0,0,8"
+                    Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
+                <StackPanel>
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="220"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="60"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="160"/>
+                            <ColumnDefinition Width="220"/>
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="ConnectionStatusLight" Grid.Column="0" Width="14" Height="14" Fill="Red"
+                                 Margin="0,0,12,0" VerticalAlignment="Center" ToolTip="Not connected"/>
+                        <TextBlock Grid.Column="1" Text="Host:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="FtpHostBox" Grid.Column="2" Margin="0,0,12,0"/>
+                        <TextBlock Grid.Column="3" Text="Port:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="FtpPortBox" Grid.Column="4" Text="21" Margin="0,0,12,0"/>
+                        <TextBlock Grid.Column="5" Text="Username:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="FtpUsernameBox" Grid.Column="6" Margin="0,0,12,0"/>
+                        <ComboBox x:Name="SavedLoginsComboBox" Grid.Column="7" DisplayMemberPath="Label"
+                                  SelectionChanged="SavedLoginsComboBox_SelectionChanged"
+                                  ToolTip="Quick Connect - servers you've successfully connected to before"/>
+                    </Grid>
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="220"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="Password:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <!-- PasswordBox and this mirror TextBox occupy the same cell, only one
+                             ever visible - PasswordBox can't bind its Password property (by
+                             design, for security), so the eye toggle copies the current value
+                             across when switching between them rather than keeping both
+                             permanently in sync. -->
+                        <Grid Grid.Column="1" Margin="0,0,6,0">
+                            <PasswordBox x:Name="FtpPasswordBox"/>
+                            <TextBox x:Name="FtpPasswordVisibleBox" Visibility="Collapsed"/>
+                        </Grid>
+                        <ToggleButton x:Name="ShowPasswordToggle" Grid.Column="2" Content="&#x1F441;"
+                                      Margin="0,0,16,0" Padding="6,2" FontSize="13"
+                                      Checked="ShowPasswordToggle_Changed" Unchecked="ShowPasswordToggle_Changed"
+                                      ToolTip="Show/hide password"/>
+                        <CheckBox x:Name="RememberLoginCheckBox" Grid.Column="3" Content="Remember this login"
+                                  IsChecked="True" Margin="0,0,16,0" VerticalAlignment="Center"/>
+                        <Button x:Name="FtpConnectButton" Grid.Column="5" Content="Connect" Padding="8,4" Click="FtpConnect_Click"/>
+                    </Grid>
+                    <TextBlock x:Name="FtpLoginStatusText" Foreground="DarkRed" TextWrapping="Wrap" Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
+
             <!-- File list -->
-            <Grid Grid.Row="0" Grid.Column="0" Margin="0,0,6,0">
+            <Grid Grid.Row="1" Grid.Column="0" Margin="0,0,6,0">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- FTP/SFTP login flyout - appears directly above the file list when the
-                     FTP/SFTP button is clicked and no connection is active yet. -->
-                <Border x:Name="FtpLoginPanel" Grid.Row="0" Visibility="Collapsed" Margin="0,0,0,8"
-                        Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
-                    <StackPanel>
-                        <TextBlock FontWeight="Bold" Margin="0,0,0,8" Text="Connect to FTP/SFTP server"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <RadioButton x:Name="FtpProtocolRadio" Content="FTP" IsChecked="True" Margin="0,0,16,0" Checked="ProtocolRadio_Checked"/>
-                            <RadioButton x:Name="SftpProtocolRadio" Content="SFTP" Margin="0,0,16,0" Checked="ProtocolRadio_Checked"/>
-                            <ComboBox x:Name="SavedLoginsComboBox" Width="220" DisplayMemberPath="Label"
-                                      SelectionChanged="SavedLoginsComboBox_SelectionChanged"
-                                      ToolTip="Servers you've successfully connected to before"/>
-                        </StackPanel>
-                        <!-- FTP-only (SFTP is always encrypted via SSH, nothing to toggle) -
-                             forces explicit AUTH TLS (FTPS) rather than leaving encryption to
-                             auto-detection, so the connection is verifiably encrypted rather
-                             than silently falling back to plaintext. -->
-                        <CheckBox x:Name="UseFtpsCheckBox" Content="Encrypt connection (FTPS)" IsChecked="True" Margin="0,0,0,8"/>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Host:" VerticalAlignment="Center"/>
-                            <TextBox x:Name="FtpHostBox" Grid.Column="1"/>
-                        </Grid>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Port:" VerticalAlignment="Center"/>
-                            <TextBox x:Name="FtpPortBox" Grid.Column="1" Text="21"/>
-                        </Grid>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Username:" VerticalAlignment="Center"/>
-                            <TextBox x:Name="FtpUsernameBox" Grid.Column="1"/>
-                        </Grid>
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Password:" VerticalAlignment="Center"/>
-                            <!-- PasswordBox and this mirror TextBox occupy the same cell, only one
-                                 ever visible - PasswordBox can't bind its Password property (by
-                                 design, for security), so the eye toggle below copies the current
-                                 value across when switching between them rather than keeping both
-                                 permanently in sync. -->
-                            <Grid Grid.Column="1">
-                                <PasswordBox x:Name="FtpPasswordBox"/>
-                                <TextBox x:Name="FtpPasswordVisibleBox" Visibility="Collapsed"/>
-                            </Grid>
-                            <ToggleButton x:Name="ShowPasswordToggle" Grid.Column="2" Content="&#x1F441;"
-                                          Margin="4,0,0,0" Padding="6,2" FontSize="13"
-                                          Checked="ShowPasswordToggle_Changed" Unchecked="ShowPasswordToggle_Changed"
-                                          ToolTip="Show/hide password"/>
-                        </Grid>
-                        <CheckBox x:Name="RememberLoginCheckBox" Content="Remember this login" IsChecked="True" Margin="0,0,0,8"/>
-                        <TextBlock x:Name="FtpLoginStatusText" Foreground="DarkRed" TextWrapping="Wrap"
-                                   Margin="0,0,0,8" Visibility="Collapsed"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button x:Name="FtpConnectButton" Content="Connect" Padding="8,4" Margin="0,0,6,0" Click="FtpConnect_Click"/>
-                            <Button Content="Cancel" Padding="8,4" Click="FtpLoginCancel_Click"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-
-                <DockPanel Grid.Row="1">
+                <DockPanel Grid.Row="0">
                 <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap"
                            Text="Files (drag and drop files/folders here, or drag selected files out to another app - multi-select to edit tags across all of them at once)"/>
-                <ListBox x:Name="FileListBox" SelectionMode="Extended"
+                <!-- GridView (not a plain ItemTemplate) so this lines up with the FTP panel's
+                     column layout for visual consistency - Name stays the always-live
+                     editable TextBox from before; Size/Type/Modified/GPS are read-only. -->
+                <ListView x:Name="FileListBox" SelectionMode="Extended"
                          SelectionChanged="FileListBox_SelectionChanged"
                          PreviewMouseLeftButtonDown="FileListBox_PreviewMouseLeftButtonDown"
                          PreviewMouseLeftButtonUp="FileListBox_PreviewMouseLeftButtonUp"
                          PreviewMouseMove="FileListBox_PreviewMouseMove"
                          AllowDrop="True" DragEnter="FileListBox_DragEnter" Drop="FileListBox_Drop">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Margin="0,2">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="40" Height="40" Background="#22000000" Margin="0,0,8,0"
-                                        MouseEnter="Thumbnail_MouseEnter" MouseLeave="Thumbnail_MouseLeave">
-                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
-                                </Border>
-                                <!-- Always-live editable filename, same pattern as the tag grid's
-                                     Value column - click in, type, commit on LostFocus/Enter. The
-                                     * column is Auto, so this TextBox stretches to fill whatever
-                                     room the file list panel has. PreviewMouseLeftButtonDown takes
-                                     over focusing+select-all on the FIRST click into an unfocused
-                                     box - see FileNameEditor_PreviewMouseLeftButtonDown for why this
-                                     is needed (TextBox's own default click handling otherwise
-                                     places a bare caret afterward, silently undoing GotFocus's
-                                     SelectAll, so the next keystroke inserts into the middle of
-                                     this row's existing name instead of replacing it). -->
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBox Text="{Binding FileName, Mode=OneWay}"
-                                             BorderThickness="0" Background="Transparent" Padding="0"
-                                             PreviewMouseLeftButtonDown="FileNameEditor_PreviewMouseLeftButtonDown"
-                                             GotFocus="FileNameEditor_GotFocus"
-                                             LostFocus="FileNameEditor_LostFocus"
-                                             PreviewKeyDown="FileNameEditor_PreviewKeyDown"/>
-                                    <!-- Size · Type · Last modified, read fresh from disk and
-                                         refreshed after any save/rename/rotate (see
-                                         FileEntry.RefreshFileMetadata). -->
-                                    <TextBlock Text="{Binding MetadataSummary}" FontSize="10" Foreground="Gray"/>
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" Text=" *" VerticalAlignment="Center" FontWeight="Bold"
-                                           Foreground="DarkRed"
-                                           Visibility="{Binding IsDirty, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                <!-- Small GPS status badge - green circle when the photo has
-                                     GPSLatitude/GPSLongitude, red circle-with-slash when it doesn't
-                                     (see FileEntry.HasGps/MissingGps/RefreshGpsStatus). -->
-                                <Grid Grid.Column="3" Width="22" Height="22" Margin="4,0,0,0" VerticalAlignment="Center"
-                                      ToolTip="Has GPS location data"
-                                      Visibility="{Binding HasGps, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <Ellipse Stroke="Green" StrokeThickness="1.5" Fill="White"/>
-                                    <TextBlock Text="GPS" FontSize="6" FontWeight="Bold" Foreground="Black"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Grid>
-                                <Grid Grid.Column="3" Width="22" Height="22" Margin="4,0,0,0" VerticalAlignment="Center"
-                                      ToolTip="No GPS location data"
-                                      Visibility="{Binding MissingGps, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <Ellipse Stroke="Red" StrokeThickness="1.5" Fill="White"/>
-                                    <TextBlock Text="GPS" FontSize="6" FontWeight="Bold" Foreground="Black"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    <Line X1="3" Y1="3" X2="19" Y2="19" Stroke="Red" StrokeThickness="1.5"/>
-                                </Grid>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="" Width="46">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Width="32" Height="32" Background="#22000000"
+                                                MouseEnter="Thumbnail_MouseEnter" MouseLeave="Thumbnail_MouseLeave">
+                                            <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="Name" Width="200">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <!-- Always-live editable filename, same pattern as the tag
+                                             grid's Value column - click in, type, commit on
+                                             LostFocus/Enter. PreviewMouseLeftButtonDown takes over
+                                             focusing+select-all on the FIRST click into an
+                                             unfocused box - see
+                                             FileNameEditor_PreviewMouseLeftButtonDown for why this
+                                             is needed (TextBox's own default click handling
+                                             otherwise places a bare caret afterward, silently
+                                             undoing GotFocus's SelectAll, so the next keystroke
+                                             inserts into the middle of this row's existing name
+                                             instead of replacing it). -->
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Grid.Column="0" Text="{Binding FileName, Mode=OneWay}"
+                                                     BorderThickness="0" Background="Transparent" Padding="0"
+                                                     PreviewMouseLeftButtonDown="FileNameEditor_PreviewMouseLeftButtonDown"
+                                                     GotFocus="FileNameEditor_GotFocus"
+                                                     LostFocus="FileNameEditor_LostFocus"
+                                                     PreviewKeyDown="FileNameEditor_PreviewKeyDown"/>
+                                            <TextBlock Grid.Column="1" Text=" *" FontWeight="Bold" Foreground="DarkRed"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding IsDirty, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="Size" Width="70" DisplayMemberBinding="{Binding FileSizeText}"/>
+                            <GridViewColumn Header="Type" Width="55" DisplayMemberBinding="{Binding FileTypeText}"/>
+                            <GridViewColumn Header="Modified" Width="130" DisplayMemberBinding="{Binding LastModifiedText}"/>
+                            <GridViewColumn Header="GPS" Width="50">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <TextBlock Text="&#x2713;" FontWeight="Bold" Foreground="Green"
+                                                       HorizontalAlignment="Center"
+                                                       Visibility="{Binding HasGps, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                       ToolTip="Has GPS location data"/>
+                                            <TextBlock Text="&#x2717;" FontWeight="Bold" Foreground="Red"
+                                                       HorizontalAlignment="Center"
+                                                       Visibility="{Binding MissingGps, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                       ToolTip="No GPS location data"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
                 </DockPanel>
 
                 <!-- WrapPanel (not a horizontal StackPanel) so a narrower file-list column
                      wraps extra buttons onto a second line instead of clipping them off the
                      right edge. -->
-                <WrapPanel Grid.Row="2" Margin="0,2,0,0">
+                <WrapPanel Grid.Row="1" Margin="0,2,0,0">
                     <Button Content="Rename Selected" Padding="8,4" Margin="0,4,6,0" Click="BulkRename_Click"/>
                     <Button Content="Find and Replace" Padding="8,4" Margin="0,4,6,0" Click="FindReplace_Click"/>
                     <Button Content="Select All" Padding="8,4" Margin="0,4,6,0" Click="SelectAll_Click"/>
@@ -216,10 +212,10 @@
                 </WrapPanel>
             </Grid>
 
-            <GridSplitter Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
+            <GridSplitter Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
             <!-- Right side: tag grid + bulk panel -->
-            <Grid Grid.Row="0" Grid.Column="2" Margin="6,0,0,0">
+            <Grid Grid.Row="1" Grid.Column="2" Margin="6,0,0,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -349,27 +345,43 @@
                     </DockPanel>
 
                     <!-- Upload progress - about 20% of the remote panel's height (the 4*/1*
-                         row split above), always present rather than appearing/disappearing,
-                         so it's a stable place to glance at during a drag-drop upload. -->
+                         row split above). Each pending/in-progress file gets its OWN row and
+                         OWN progress bar (UploadItem, one per file - see
+                         MainWindow.UploadDroppedFilesAsync) rather than one shared bar/text,
+                         since multiple files uploading at once over parallel connections were
+                         previously fighting over and overwriting a single shared status line. -->
                     <Border Grid.Row="1" BorderBrush="Gray" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Text="Upload Progress" Margin="0,0,0,4"/>
-                            <TextBlock x:Name="UploadProgressText" DockPanel.Dock="Bottom" TextWrapping="Wrap"
-                                       Margin="0,4,0,0" Text="No upload in progress."/>
-                            <ProgressBar x:Name="UploadProgressBar" Height="18" Minimum="0" Maximum="100" Value="0"/>
+                            <ListView x:Name="UploadProgressListView">
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn Header="File" Width="200" DisplayMemberBinding="{Binding FileName}"/>
+                                        <GridViewColumn Header="Status" Width="90" DisplayMemberBinding="{Binding Status}"/>
+                                        <GridViewColumn Header="Progress" Width="160">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <ProgressBar Minimum="0" Maximum="100" Height="16" Width="150"
+                                                                 Value="{Binding ProgressPercent, Mode=OneWay}"/>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
                         </DockPanel>
                     </Border>
                 </Grid>
             </Grid>
 
-            <GridSplitter Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>
+            <GridSplitter Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>
 
             <!-- Preview: hovering a thumbnail in the file list for 1 second shows a larger
                  version here (see Thumbnail_MouseEnter/Leave in MainWindow.xaml.cs). Also
                  shows the live result of the Edit panel's sliders for the selected file.
                  Shares column 0 with the file list above (same column, same width) so the
                  two panels always line up. -->
-            <DockPanel Grid.Row="2" Grid.Column="0" Margin="0,0,6,0">
+            <DockPanel Grid.Row="3" Grid.Column="0" Margin="0,0,6,0">
                 <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap" Text="Preview (double-click the image to open it in your default photo viewer)"/>
                 <!-- Rotates the selected file(s) losslessly via the EXIF Orientation tag
                      (see FileEntry.Rotate) - no pixels are touched, so this is instant and
@@ -398,11 +410,11 @@
                 </Grid>
             </DockPanel>
 
-            <GridSplitter Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
+            <GridSplitter Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
             <!-- Edit + Map, nested here since this region still needs its own internal split
                  (col0 above is now shared with the file list, not part of this split). -->
-            <Grid Grid.Row="2" Grid.Column="2" Margin="6,0,0,0">
+            <Grid Grid.Row="3" Grid.Column="2" Margin="6,0,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="340"/>
                     <ColumnDefinition Width="12"/>

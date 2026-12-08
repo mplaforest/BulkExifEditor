@@ -111,16 +111,11 @@ public class FileEntry : INotifyPropertyChanged
         return unit == 0 ? $"{size:0} {units[unit]}" : $"{size:0.#} {units[unit]}";
     }
 
-    // One combined string for the file list's secondary metadata line (see MainWindow.xaml)
-    // rather than three separate bound TextBlocks, since they're always shown together.
-    public string MetadataSummary => $"{FileSizeText} · {FileTypeText} · {LastModifiedText}";
-
     public void RefreshFileMetadata()
     {
         OnPropertyChanged(nameof(FileSizeText));
         OnPropertyChanged(nameof(FileTypeText));
         OnPropertyChanged(nameof(LastModifiedText));
-        OnPropertyChanged(nameof(MetadataSummary));
     }
 
     private static int GetOrientation(ImageFile image)
