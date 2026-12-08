@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.9" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.10" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -326,7 +326,6 @@
                              toggle now, not duplicated here. -->
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
                             <Button Content="&#x2B06;" Padding="8,4" ToolTip="Up" Click="RemoteUp_Click"/>
-                            <Button Content="New Folder..." Padding="8,4" Margin="6,0,0,0" Click="RemoteCreateFolder_Click"/>
                         </StackPanel>
                         <!-- Clickable breadcrumb - each path segment navigates to that
                              segment's directory when clicked (see
@@ -345,6 +344,13 @@
                                   PreviewMouseRightButtonDown="RemoteListBox_PreviewMouseRightButtonDown">
                             <ListView.ContextMenu>
                                 <ContextMenu>
+                                    <!-- New Folder always creates in the currently browsed directory
+                                         (_remotePath), regardless of which row (if any) was
+                                         right-clicked - Rename/Delete act on whichever row was
+                                         actually right-clicked (see
+                                         RemoteListBox_PreviewMouseRightButtonDown). -->
+                                    <MenuItem Header="New Folder..." Click="RemoteCreateFolder_Click"/>
+                                    <Separator/>
                                     <MenuItem Header="Rename..." Click="RemoteRename_Click"/>
                                     <MenuItem Header="Delete" Click="RemoteDelete_Click"/>
                                 </ContextMenu>
