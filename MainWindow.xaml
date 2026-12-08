@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v3.1.0" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.0" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -21,7 +21,7 @@
         <!-- Toolbar -->
         <DockPanel Grid.Row="0" Margin="0,0,0,8">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button Content="Save Changes" Padding="8,4" Click="SaveChanges_Click" Background="LightGreen"/>
+                <Button x:Name="FtpButton" Content="FTP/SFTP..." Padding="8,4" Click="FtpButton_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="AddFilesButton" Content="Add Files..." Padding="8,4" Margin="0,0,6,0" Click="AddFiles_Click"/>
@@ -53,10 +53,63 @@
             <!-- File list -->
             <Grid Grid.Row="0" Grid.Column="0" Margin="0,0,6,0">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <DockPanel Grid.Row="0">
+
+                <!-- FTP/SFTP login flyout - appears directly above the file list when the
+                     FTP/SFTP button is clicked and no connection is active yet. -->
+                <Border x:Name="FtpLoginPanel" Grid.Row="0" Visibility="Collapsed" Margin="0,0,0,8"
+                        Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
+                    <StackPanel>
+                        <TextBlock FontWeight="Bold" Margin="0,0,0,8" Text="Connect to FTP/SFTP server"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <RadioButton x:Name="FtpProtocolRadio" Content="FTP" IsChecked="True" Margin="0,0,16,0" Checked="ProtocolRadio_Checked"/>
+                            <RadioButton x:Name="SftpProtocolRadio" Content="SFTP" Checked="ProtocolRadio_Checked"/>
+                        </StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Host:" VerticalAlignment="Center"/>
+                            <TextBox x:Name="FtpHostBox" Grid.Column="1"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Port:" VerticalAlignment="Center"/>
+                            <TextBox x:Name="FtpPortBox" Grid.Column="1" Text="21"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Username:" VerticalAlignment="Center"/>
+                            <TextBox x:Name="FtpUsernameBox" Grid.Column="1"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Password:" VerticalAlignment="Center"/>
+                            <PasswordBox x:Name="FtpPasswordBox" Grid.Column="1"/>
+                        </Grid>
+                        <TextBlock x:Name="FtpLoginStatusText" Foreground="DarkRed" TextWrapping="Wrap"
+                                   Margin="0,0,0,8" Visibility="Collapsed"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="FtpConnectButton" Content="Connect" Padding="8,4" Margin="0,0,6,0" Click="FtpConnect_Click"/>
+                            <Button Content="Cancel" Padding="8,4" Click="FtpLoginCancel_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <DockPanel Grid.Row="1">
                 <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap"
                            Text="Files (drag and drop files/folders here, or drag selected files out to another app - multi-select to edit tags across all of them at once)"/>
                 <ListBox x:Name="FileListBox" SelectionMode="Extended"
@@ -125,13 +178,14 @@
                 <!-- WrapPanel (not a horizontal StackPanel) so a narrower file-list column
                      wraps extra buttons onto a second line instead of clipping them off the
                      right edge. -->
-                <WrapPanel Grid.Row="1" Margin="0,2,0,0">
+                <WrapPanel Grid.Row="2" Margin="0,2,0,0">
                     <Button Content="Rename Selected" Padding="8,4" Margin="0,4,6,0" Click="BulkRename_Click"/>
                     <Button Content="Find and Replace" Padding="8,4" Margin="0,4,6,0" Click="FindReplace_Click"/>
                     <Button Content="Select All" Padding="8,4" Margin="0,4,6,0" Click="SelectAll_Click"/>
                     <Button Content="Remove Selected" Padding="8,4" Margin="0,4,6,0" Click="RemoveFiles_Click"/>
                     <Button Content="Lowercase Extensions" Padding="8,4" Margin="0,4,6,0" Click="LowercaseExtensions_Click"/>
-                    <TextBlock x:Name="SelectedCountText" VerticalAlignment="Center" Foreground="Gray" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="SelectedCountText" VerticalAlignment="Center" Foreground="Gray" Margin="0,4,6,0"/>
+                    <Button Content="Save Changes" Padding="8,4" Margin="0,4,0,0" Click="SaveChanges_Click" Background="LightGreen"/>
                 </WrapPanel>
             </Grid>
 
@@ -146,8 +200,9 @@
 
                 <!-- Raw tag editor - shows the first selected file's tags as an editable
                      template. With multiple files selected, committing an edit here applies
-                     and saves it to every selected file. -->
-                <DockPanel Grid.Row="0">
+                     and saves it to every selected file. Replaced entirely by
+                     RemoteBrowserPanelRoot below while an FTP/SFTP connection is active. -->
+                <DockPanel x:Name="TagsPanelRoot" Grid.Row="0">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap"
                                Text="Tags (click Value to edit - with multiple files selected, edits apply to all of them)"/>
                     <CheckBox x:Name="OnlyFillEmptyCheckBox" DockPanel.Dock="Top" Margin="0,0,0,6"
@@ -213,11 +268,41 @@
                     </DataGrid>
                 </DockPanel>
 
-                <WrapPanel Grid.Row="1" Margin="0,2,0,0">
+                <WrapPanel x:Name="TagsButtonRow" Grid.Row="1" Margin="0,2,0,0">
                     <Button Content="Add Tag..." Padding="8,4" Margin="0,4,6,0" Click="AddTag_Click"/>
                     <Button Content="Remove Selected Tag(s)" Padding="8,4" Margin="0,4,6,0" Click="RemoveTag_Click"/>
                     <Button Content="Fix Software Field" Padding="8,4" Margin="0,4,0,0" Click="FixSoftwareField_Click"/>
                 </WrapPanel>
+
+                <!-- Remote FTP/SFTP file browser - shown in place of the Tags editor above
+                     while connected. Drag files from the file list onto RemoteListBox to
+                     upload them to the currently browsed remote directory. -->
+                <DockPanel x:Name="RemoteBrowserPanelRoot" Grid.Row="0" Visibility="Collapsed">
+                    <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,4" TextWrapping="Wrap">
+                        <Run Text="Remote ("/><Run x:Name="RemoteProtocolText" Text="FTP"/><Run Text=") - drag files here to upload"/>
+                    </TextBlock>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                        <Button Content="Up" Padding="8,4" Margin="0,0,6,0" Click="RemoteUp_Click"/>
+                        <Button Content="Refresh" Padding="8,4" Margin="0,0,6,0" Click="RemoteRefresh_Click"/>
+                        <Button Content="Disconnect" Padding="8,4" Click="RemoteDisconnect_Click"/>
+                    </StackPanel>
+                    <TextBlock x:Name="RemotePathText" DockPanel.Dock="Top" FontFamily="Consolas" Foreground="Gray"
+                               TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="RemoteStatusText" DockPanel.Dock="Top" Foreground="DarkRed"
+                               TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
+                    <ListBox x:Name="RemoteListBox" AllowDrop="True"
+                             Drop="RemoteListBox_Drop" DragEnter="RemoteListBox_DragEnter"
+                             MouseDoubleClick="RemoteListBox_MouseDoubleClick">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="2">
+                                    <TextBlock Text="{Binding Icon}" Width="22" FontSize="14"/>
+                                    <TextBlock Text="{Binding Name}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
             </Grid>
 
             <GridSplitter Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>

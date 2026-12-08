@@ -34,7 +34,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 ; degrades gracefully with the map panel disabled when this file is absent (see
 ; InitMapAsync in MainWindow.xaml.cs) - an end user who wants the map feature supplies
 ; their own key by dropping a GoogleMapsApiKey.txt next to the installed exe's MapAssets\.
-Source: "..\bin\Release\net8.0-windows\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "MapAssets\GoogleMapsApiKey.txt"
+Source: "..\bin\Release\net8.0-windows\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "MapAssets\GoogleMapsApiKey.txt,FtpCredentials.json"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

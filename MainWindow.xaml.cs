@@ -15,6 +15,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ExifBatchEditor.Imaging;
 using ExifBatchEditor.Models;
+using ExifBatchEditor.Remote;
 using ExifLibrary;
 using Microsoft.Web.WebView2.Core;
 // Aliased (rather than a blanket "using Microsoft.VisualBasic.FileIO") because that
@@ -67,6 +68,241 @@ public partial class MainWindow : Window
     {
         _editRecomputeTimer.Stop();
         _editRecomputeTimer.Start();
+    }
+
+    // --- FTP/SFTP ---
+    // RemoteBrowserPanelRoot replaces TagsPanelRoot/TagsButtonRow entirely while connected
+    // (see FtpButton_Click/RemoteDisconnect_Click) rather than showing alongside them -
+    // tag editing and remote browsing were never asked to coexist, and swapping the whole
+    // panel keeps the two feature sets from needing to fight over space.
+
+    private IRemoteFileClient? _remoteClient;
+    private RemoteProtocol _remoteProtocol;
+    private string _remotePath = "/";
+    private readonly ObservableCollection<RemoteEntryItem> RemoteEntries = new();
+
+    private void FtpButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteClient != null)
+        {
+            var result = MessageBox.Show(this, "Disconnect from the FTP/SFTP server?",
+                "Disconnect", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (result == MessageBoxResult.Yes) RemoteDisconnect_Click(sender, e);
+            return;
+        }
+
+        bool opening = FtpLoginPanel.Visibility != Visibility.Visible;
+        FtpLoginPanel.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+        if (!opening) return;
+
+        // Pre-fill from a previously saved login, if any (host/port/username always;
+        // password only if it actually decrypts - see RemoteCredentialStore's comment on
+        // why a DPAPI blob from a different machine/account silently fails instead of
+        // throwing, which just means "re-enter the password" here).
+        var saved = RemoteCredentialStore.Load();
+        if (saved != null)
+        {
+            (saved.Protocol == RemoteProtocol.Sftp ? SftpProtocolRadio : FtpProtocolRadio).IsChecked = true;
+            FtpHostBox.Text = saved.Host;
+            FtpPortBox.Text = saved.Port.ToString();
+            FtpUsernameBox.Text = saved.Username;
+            string? password = RemoteCredentialStore.TryDecryptPassword(saved);
+            if (password != null) FtpPasswordBox.Password = password;
+        }
+
+        FtpHostBox.Focus();
+    }
+
+    private void ProtocolRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (FtpPortBox == null) return; // fires once during InitializeComponent before the box exists
+        bool sftp = SftpProtocolRadio.IsChecked == true;
+        // Only replace the port if it still looks like the OTHER protocol's untouched
+        // default - leaves a genuinely custom port alone when just toggling the radio.
+        if (FtpPortBox.Text == (sftp ? "21" : "22"))
+            FtpPortBox.Text = sftp ? "22" : "21";
+    }
+
+    private void FtpLoginCancel_Click(object sender, RoutedEventArgs e)
+    {
+        FtpLoginPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowFtpLoginError(string message)
+    {
+        FtpLoginStatusText.Text = message;
+        FtpLoginStatusText.Visibility = Visibility.Visible;
+    }
+
+    private async void FtpConnect_Click(object sender, RoutedEventArgs e)
+    {
+        FtpLoginStatusText.Visibility = Visibility.Collapsed;
+
+        string host = FtpHostBox.Text.Trim();
+        string username = FtpUsernameBox.Text.Trim();
+        string password = FtpPasswordBox.Password;
+        if (host.Length == 0) { ShowFtpLoginError("Enter a hostname."); return; }
+        if (!int.TryParse(FtpPortBox.Text.Trim(), out int port) || port is < 1 or > 65535)
+        {
+            ShowFtpLoginError("Port must be a number between 1 and 65535.");
+            return;
+        }
+
+        var protocol = SftpProtocolRadio.IsChecked == true ? RemoteProtocol.Sftp : RemoteProtocol.Ftp;
+
+        FtpConnectButton.IsEnabled = false;
+        ShowStatus($"Connecting to {host}...");
+
+        var client = RemoteFileClientFactory.Create(protocol);
+        try
+        {
+            await client.ConnectAsync(host, port, username, password);
+        }
+        catch (Exception ex)
+        {
+            client.Dispose();
+            ShowFtpLoginError($"Could not connect: {ex.Message}");
+            ShowStatus("");
+            FtpConnectButton.IsEnabled = true;
+            return;
+        }
+        FtpConnectButton.IsEnabled = true;
+
+        _remoteClient = client;
+        _remoteProtocol = protocol;
+        RemoteCredentialStore.Save(protocol, host, port, username, password);
+
+        FtpLoginPanel.Visibility = Visibility.Collapsed;
+        FtpButton.Content = "FTP/SFTP (Connected)";
+        RemoteProtocolText.Text = protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP";
+
+        TagsPanelRoot.Visibility = Visibility.Collapsed;
+        TagsButtonRow.Visibility = Visibility.Collapsed;
+        RemoteBrowserPanelRoot.Visibility = Visibility.Visible;
+        RemoteListBox.ItemsSource = RemoteEntries;
+
+        await RemoteNavigateAsync("/");
+        ShowStatus($"Connected to {host}.");
+    }
+
+    private async Task RemoteNavigateAsync(string path)
+    {
+        if (_remoteClient == null) return;
+
+        RemoteStatusText.Visibility = Visibility.Collapsed;
+        List<RemoteEntry> entries;
+        try
+        {
+            entries = await _remoteClient.ListDirectoryAsync(path);
+        }
+        catch (Exception ex)
+        {
+            RemoteStatusText.Text = $"Could not list \"{path}\": {ex.Message}";
+            RemoteStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _remotePath = path;
+        RemotePathText.Text = path;
+
+        RemoteEntries.Clear();
+        if (path != "/") RemoteEntries.Add(RemoteEntryItem.ParentDirectory());
+        foreach (var entry in entries)
+            RemoteEntries.Add(RemoteEntryItem.FromEntry(entry));
+    }
+
+    private static string CombineRemotePath(string basePath, string name)
+    {
+        string trimmed = basePath.TrimEnd('/');
+        return (trimmed.Length == 0 ? "" : trimmed) + "/" + name;
+    }
+
+    private static string RemoteParentPath(string path)
+    {
+        string trimmed = path.TrimEnd('/');
+        int lastSlash = trimmed.LastIndexOf('/');
+        return lastSlash <= 0 ? "/" : trimmed[..lastSlash];
+    }
+
+    private async void RemoteListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (RemoteListBox.SelectedItem is not RemoteEntryItem item) return;
+        await RemoteNavigateToItemAsync(item);
+    }
+
+    private async Task RemoteNavigateToItemAsync(RemoteEntryItem item)
+    {
+        if (!item.IsDirectory) return;
+        string target = item.Name == ".." ? RemoteParentPath(_remotePath) : CombineRemotePath(_remotePath, item.Name);
+        await RemoteNavigateAsync(target);
+    }
+
+    private async void RemoteUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remotePath == "/") return;
+        await RemoteNavigateAsync(RemoteParentPath(_remotePath));
+    }
+
+    private async void RemoteRefresh_Click(object sender, RoutedEventArgs e) => await RemoteNavigateAsync(_remotePath);
+
+    private void RemoteDisconnect_Click(object sender, RoutedEventArgs e)
+    {
+        _remoteClient?.Dispose();
+        _remoteClient = null;
+        RemoteEntries.Clear();
+        RemoteListBox.ItemsSource = null;
+
+        FtpButton.Content = "FTP/SFTP...";
+        RemoteBrowserPanelRoot.Visibility = Visibility.Collapsed;
+        TagsPanelRoot.Visibility = Visibility.Visible;
+        TagsButtonRow.Visibility = Visibility.Visible;
+        ShowStatus("Disconnected.");
+    }
+
+    private void RemoteListBox_DragEnter(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void RemoteListBox_Drop(object sender, DragEventArgs e)
+    {
+        if (_remoteClient == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        var paths = (string[])e.Data.GetData(DataFormats.FileDrop);
+        await UploadDroppedFilesAsync(paths);
+    }
+
+    private async Task UploadDroppedFilesAsync(IEnumerable<string> paths)
+    {
+        if (_remoteClient == null) return;
+
+        // Only regular files - a dropped folder path can't be uploaded as-is.
+        var localFiles = paths.Where(File.Exists).ToList();
+        if (localFiles.Count == 0) return;
+
+        var errors = new List<string>();
+        int uploaded = 0;
+        foreach (var path in localFiles)
+        {
+            string name = Path.GetFileName(path);
+            ShowStatus($"Uploading {name}...");
+            try
+            {
+                await _remoteClient.UploadFileAsync(path, _remotePath, name);
+                uploaded++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{name}: {ex.Message}");
+            }
+        }
+
+        await RemoteNavigateAsync(_remotePath);
+        ShowStatus($"Uploaded {uploaded} of {localFiles.Count} file(s) to {_remotePath}.");
+
+        if (errors.Count > 0)
+            MessageBox.Show(this, "Some files could not be uploaded:\n" + string.Join("\n", errors),
+                "Upload errors", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     // --- Map ---

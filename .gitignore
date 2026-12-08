@@ -12,3 +12,7 @@ Backup/
 # Secret - never committed. The app reads this locally at runtime (see
 # InitMapAsync in MainWindow.xaml.cs); the map degrades gracefully if it's absent.
 MapAssets/GoogleMapsApiKey.txt
+
+# FTP/SFTP saved login (host/port/username plain, password DPAPI-encrypted per-user/
+# per-machine - see Remote/RemoteCredentialStore.cs). Never committed even encrypted.
+FtpCredentials.json
