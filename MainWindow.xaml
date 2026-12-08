@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.6" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.7" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -125,6 +125,13 @@
                 <DockPanel Grid.Row="0">
                 <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap"
                            Text="Files (drag and drop files/folders here, or drag selected files out to another app - multi-select to edit tags across all of them at once)"/>
+                <!-- Clickable breadcrumb for the folder the loaded files live in - same
+                     pattern as the FTP panel's RemotePathText. Clicking a segment opens that
+                     folder in Explorer (see UpdateLocalPathBreadcrumb/LocalPathSegment_Click) -
+                     there's no "browse" concept on this side since files are individually
+                     loaded, possibly from more than one folder. -->
+                <TextBlock x:Name="LocalPathText" DockPanel.Dock="Top" FontFamily="Consolas" Foreground="Gray"
+                           TextWrapping="Wrap" Margin="0,0,0,6"/>
                 <!-- GridView (not a plain ItemTemplate) so this lines up with the FTP panel's
                      column layout for visual consistency - Name stays the always-live
                      editable TextBox from before; Size/Type/Modified/GPS are read-only. -->
@@ -318,7 +325,7 @@
                              Disconnect lives only on the login bar's Connect/Disconnect
                              toggle now, not duplicated here. -->
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button Content="Up" Padding="8,4" Click="RemoteUp_Click"/>
+                            <Button Content="&#x2B06;" Padding="8,4" ToolTip="Up" Click="RemoteUp_Click"/>
                         </StackPanel>
                         <!-- Clickable breadcrumb - each path segment navigates to that
                              segment's directory when clicked (see
@@ -350,7 +357,15 @@
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
-                                    <GridViewColumn Header="Name" Width="220" DisplayMemberBinding="{Binding Name}"/>
+                                    <GridViewColumn Header="Name" Width="220">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <!-- Foreground (not just Icon) so a folder's whole name row
+                                                     reads clearly as a folder, not just its icon glyph. -->
+                                                <TextBlock Text="{Binding Name}" Foreground="{Binding NameBrush}"/>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
                                     <GridViewColumn Header="Size" Width="80" DisplayMemberBinding="{Binding SizeText}"/>
                                     <GridViewColumn Header="Type" Width="80" DisplayMemberBinding="{Binding TypeText}"/>
                                     <GridViewColumn Header="Modified" Width="130" DisplayMemberBinding="{Binding ModifiedText}"/>

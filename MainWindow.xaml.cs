@@ -39,6 +39,7 @@ public partial class MainWindow : Window
         FileListBox.ItemsSource = Files;
         TagGrid.ItemsSource = CurrentTags;
         PopulateSavedLoginsComboBox();
+        Files.CollectionChanged += (_, _) => RecomputeLocalPathBreadcrumb();
 
         _editRecomputeTimer.Tick += (_, _) =>
         {
@@ -842,6 +843,77 @@ public partial class MainWindow : Window
         FileListBox.SelectedItems.Cast<FileEntry>().OrderBy(f => Files.IndexOf(f)).ToList();
 
     // --- File list management ---
+
+    // Shows the folder the loaded files live in, as a clickable breadcrumb - same visual
+    // pattern as the FTP panel's path, but there's no "current directory being browsed"
+    // concept here since files are loaded individually (possibly from more than one
+    // folder). If every loaded file shares one folder, that folder is shown; otherwise the
+    // deepest folder common to all of them is shown instead of nothing.
+    private void RecomputeLocalPathBreadcrumb()
+    {
+        if (Files.Count == 0)
+        {
+            UpdateLocalPathBreadcrumb("");
+            return;
+        }
+
+        var directories = Files
+            .Select(f => Path.GetDirectoryName(f.FilePath) ?? "")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        UpdateLocalPathBreadcrumb(directories.Count == 1 ? directories[0] : CommonDirectory(directories));
+    }
+
+    private static string CommonDirectory(List<string> directories)
+    {
+        var segmentLists = directories
+            .Select(d => d.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            .ToList();
+
+        int minLength = segmentLists.Min(s => s.Length);
+        var common = new List<string>();
+        for (int i = 0; i < minLength; i++)
+        {
+            string segment = segmentLists[0][i];
+            if (!segmentLists.All(s => string.Equals(s[i], segment, StringComparison.OrdinalIgnoreCase))) break;
+            common.Add(segment);
+        }
+
+        return common.Count == 0 ? "" : string.Join(Path.DirectorySeparatorChar, common);
+    }
+
+    private void UpdateLocalPathBreadcrumb(string path)
+    {
+        LocalPathText.Inlines.Clear();
+        if (string.IsNullOrEmpty(path)) return;
+
+        var segments = path.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0) return;
+
+        string cumulative = segments[0] + Path.DirectorySeparatorChar;
+        AddLocalPathSegment(segments[0], cumulative);
+
+        for (int i = 1; i < segments.Length; i++)
+        {
+            LocalPathText.Inlines.Add(new Run(Path.DirectorySeparatorChar.ToString()));
+            cumulative = Path.Combine(cumulative, segments[i]);
+            AddLocalPathSegment(segments[i], cumulative);
+        }
+    }
+
+    private void AddLocalPathSegment(string text, string path)
+    {
+        var link = new Hyperlink(new Run(text)) { Tag = path };
+        link.Click += LocalPathSegment_Click;
+        LocalPathText.Inlines.Add(link);
+    }
+
+    private void LocalPathSegment_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Hyperlink { Tag: string path } || !Directory.Exists(path)) return;
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+    }
 
     private async void AddFiles_Click(object sender, RoutedEventArgs e)
     {

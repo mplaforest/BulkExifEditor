@@ -1,3 +1,5 @@
+using System.Windows.Media;
+
 namespace ExifBatchEditor.Remote;
 
 // Thin display wrapper around RemoteEntry (plus the synthetic ".." parent-directory
@@ -12,6 +14,7 @@ public class RemoteEntryItem
     public string Permissions { get; init; } = "";
 
     public string Icon => IsDirectory ? "\U0001F4C1" : "\U0001F4C4"; // folder / page emoji
+    public Brush NameBrush => IsDirectory ? Brushes.Goldenrod : Brushes.Black;
     public string SizeText => IsDirectory ? "" : FormatSize(Size);
     public string TypeText => IsDirectory ? "Folder" : TypeFromName(Name);
     public string ModifiedText => Modified?.ToString("yyyy-MM-dd HH:mm") ?? "";
