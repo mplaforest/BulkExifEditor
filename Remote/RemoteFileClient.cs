@@ -11,13 +11,27 @@ public enum RemoteProtocol
     Sftp,
 }
 
-public record RemoteEntry(string Name, bool IsDirectory, long Size, DateTime Modified);
+// Permissions is the raw unix-style "rwxr-xr-x" string when the server/protocol provides
+// one, or "" when it doesn't (e.g. some FTP servers never report this) - shown as "-" in
+// the UI in that case rather than left blank, so it's clear it was looked for and absent.
+public record RemoteEntry(string Name, bool IsDirectory, long Size, DateTime Modified, string Permissions);
 
 public interface IRemoteFileClient : IDisposable
 {
     Task ConnectAsync(string host, int port, string username, string password);
     Task<List<RemoteEntry>> ListDirectoryAsync(string path);
-    Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName);
+
+    // bytesProgress, if given, reports CUMULATIVE bytes transferred for this one file
+    // (0..file size) - used to drive the aggregate upload progress bar across however
+    // many files/connections are uploading at once (see MainWindow.UploadDroppedFilesAsync).
+    Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName, IProgress<long>? bytesProgress = null);
+
+    // Opens an ADDITIONAL, independently-connected client using the same credentials, so
+    // multiple files can upload over separate connections in parallel - both FluentFTP and
+    // SSH.NET's clients are documented as not safe for concurrent use from a single
+    // instance, so real parallelism needs real separate connections, not just separate
+    // Tasks sharing one.
+    Task<IRemoteFileClient> CloneAsync();
 }
 
 public static class RemoteFileClientFactory
@@ -33,9 +47,14 @@ public static class RemoteFileClientFactory
 public sealed class FtpRemoteClient : IRemoteFileClient
 {
     private AsyncFtpClient? _client;
+    private string _host = "";
+    private int _port;
+    private string _username = "";
+    private string _password = "";
 
     public async Task ConnectAsync(string host, int port, string username, string password)
     {
+        _host = host; _port = port; _username = username; _password = password;
         _client = new AsyncFtpClient(host, username, password, port);
         await _client.AutoConnect();
     }
@@ -45,17 +64,27 @@ public sealed class FtpRemoteClient : IRemoteFileClient
         if (_client == null) throw new InvalidOperationException("Not connected.");
         var items = await _client.GetListing(path);
         return items
-            .Select(i => new RemoteEntry(i.Name, i.Type == FtpObjectType.Directory, i.Size, i.Modified))
+            .Select(i => new RemoteEntry(i.Name, i.Type == FtpObjectType.Directory, i.Size, i.Modified, i.RawPermissions ?? ""))
             .OrderByDescending(e => e.IsDirectory)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
-    public async Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName)
+    public async Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName, IProgress<long>? bytesProgress = null)
     {
         if (_client == null) throw new InvalidOperationException("Not connected.");
         string remotePath = remoteDirectory.TrimEnd('/') + "/" + remoteFileName;
-        await _client.UploadFile(localPath, remotePath, FtpRemoteExists.Overwrite, createRemoteDir: true);
+        IProgress<FtpProgress>? progress = bytesProgress == null
+            ? null
+            : new Progress<FtpProgress>(p => bytesProgress.Report(p.TransferredBytes));
+        await _client.UploadFile(localPath, remotePath, FtpRemoteExists.Overwrite, createRemoteDir: true, progress: progress);
+    }
+
+    public async Task<IRemoteFileClient> CloneAsync()
+    {
+        var clone = new FtpRemoteClient();
+        await clone.ConnectAsync(_host, _port, _username, _password);
+        return clone;
     }
 
     public void Dispose() => _client?.Dispose();
@@ -64,12 +93,17 @@ public sealed class FtpRemoteClient : IRemoteFileClient
 public sealed class SftpRemoteClient : IRemoteFileClient
 {
     private SftpClient? _client;
+    private string _host = "";
+    private int _port;
+    private string _username = "";
+    private string _password = "";
 
     // SSH.NET's SftpClient API is synchronous - every call here runs on a background
     // thread via Task.Run so the UI thread is never blocked, same effect as FluentFTP's
     // native async client above.
     public Task ConnectAsync(string host, int port, string username, string password) => Task.Run(() =>
     {
+        _host = host; _port = port; _username = username; _password = password;
         _client = new SftpClient(host, port, username, password);
         _client.Connect();
     });
@@ -80,19 +114,42 @@ public sealed class SftpRemoteClient : IRemoteFileClient
         IEnumerable<ISftpFile> items = _client.ListDirectory(path);
         return items
             .Where(i => i.Name != "." && i.Name != "..")
-            .Select(i => new RemoteEntry(i.Name, i.IsDirectory, i.Length, i.LastWriteTime))
+            .Select(i => new RemoteEntry(i.Name, i.IsDirectory, i.Length, i.LastWriteTime, FormatUnixPermissions(i.Attributes)))
             .OrderByDescending(e => e.IsDirectory)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     });
 
-    public Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName) => Task.Run(() =>
+    public Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName, IProgress<long>? bytesProgress = null) => Task.Run(() =>
     {
         if (_client == null) throw new InvalidOperationException("Not connected.");
         string remotePath = remoteDirectory.TrimEnd('/') + "/" + remoteFileName;
         using var stream = File.OpenRead(localPath);
-        _client.UploadFile(stream, remotePath, canOverride: true);
+        if (bytesProgress == null)
+            _client.UploadFile(stream, remotePath, canOverride: true);
+        else
+            _client.UploadFile(stream, remotePath, canOverride: true, uploaded => bytesProgress.Report((long)uploaded));
     });
 
+    public async Task<IRemoteFileClient> CloneAsync()
+    {
+        var clone = new SftpRemoteClient();
+        await clone.ConnectAsync(_host, _port, _username, _password);
+        return clone;
+    }
+
     public void Dispose() => _client?.Dispose();
+
+    private static string FormatUnixPermissions(SftpFileAttributes a)
+    {
+        char R(bool b) => b ? 'r' : '-';
+        char W(bool b) => b ? 'w' : '-';
+        char X(bool b) => b ? 'x' : '-';
+        return new string(new[]
+        {
+            R(a.OwnerCanRead), W(a.OwnerCanWrite), X(a.OwnerCanExecute),
+            R(a.GroupCanRead), W(a.GroupCanWrite), X(a.GroupCanExecute),
+            R(a.OthersCanRead), W(a.OthersCanWrite), X(a.OthersCanExecute),
+        });
+    }
 }

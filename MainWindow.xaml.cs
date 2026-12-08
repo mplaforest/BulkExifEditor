@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -95,22 +96,59 @@ public partial class MainWindow : Window
         FtpLoginPanel.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
         if (!opening) return;
 
-        // Pre-fill from a previously saved login, if any (host/port/username always;
-        // password only if it actually decrypts - see RemoteCredentialStore's comment on
-        // why a DPAPI blob from a different machine/account silently fails instead of
-        // throwing, which just means "re-enter the password" here).
-        var saved = RemoteCredentialStore.Load();
-        if (saved != null)
-        {
-            (saved.Protocol == RemoteProtocol.Sftp ? SftpProtocolRadio : FtpProtocolRadio).IsChecked = true;
-            FtpHostBox.Text = saved.Host;
-            FtpPortBox.Text = saved.Port.ToString();
-            FtpUsernameBox.Text = saved.Username;
-            string? password = RemoteCredentialStore.TryDecryptPassword(saved);
-            if (password != null) FtpPasswordBox.Password = password;
-        }
+        // Dropdown lists every server/user combo successfully connected to before, most
+        // recent first (see RemoteCredentialStore.SaveOrUpdate) - auto-selecting the top
+        // one pre-fills the form with the last-used login for convenience, same as the
+        // old single-saved-login behavior, while still letting the user pick a different
+        // saved one or leave it blank for a fresh server.
+        var saved = RemoteCredentialStore.LoadAll();
+        SavedLoginsComboBox.ItemsSource = saved;
+        SavedLoginsComboBox.SelectedIndex = saved.Count > 0 ? 0 : -1;
 
         FtpHostBox.Focus();
+    }
+
+    // PasswordBox deliberately doesn't support binding its Password property (security),
+    // so the eye-toggle TextBox mirror only gets copies at the moments below rather than
+    // being kept continuously in sync - CurrentPassword/SetCurrentPassword always read/
+    // write through whichever one is actually visible right now.
+    private string CurrentPassword =>
+        ShowPasswordToggle.IsChecked == true ? FtpPasswordVisibleBox.Text : FtpPasswordBox.Password;
+
+    private void SetCurrentPassword(string password)
+    {
+        FtpPasswordBox.Password = password;
+        FtpPasswordVisibleBox.Text = password;
+    }
+
+    private void ShowPasswordToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (ShowPasswordToggle.IsChecked == true)
+        {
+            FtpPasswordVisibleBox.Text = FtpPasswordBox.Password;
+            FtpPasswordBox.Visibility = Visibility.Collapsed;
+            FtpPasswordVisibleBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FtpPasswordBox.Password = FtpPasswordVisibleBox.Text;
+            FtpPasswordVisibleBox.Visibility = Visibility.Collapsed;
+            FtpPasswordBox.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void SavedLoginsComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SavedLoginsComboBox.SelectedItem is not SavedRemoteCredentials saved) return;
+
+        (saved.Protocol == RemoteProtocol.Sftp ? SftpProtocolRadio : FtpProtocolRadio).IsChecked = true;
+        FtpHostBox.Text = saved.Host;
+        FtpPortBox.Text = saved.Port.ToString();
+        FtpUsernameBox.Text = saved.Username;
+        // Decrypts to "" (not left as whatever was previously typed) when it can't be
+        // decrypted, same as the old single-saved-login prefill's intent - a failed
+        // decrypt means "re-enter the password," not "keep showing someone else's."
+        SetCurrentPassword(RemoteCredentialStore.TryDecryptPassword(saved) ?? "");
     }
 
     private void ProtocolRadio_Checked(object sender, RoutedEventArgs e)
@@ -140,7 +178,7 @@ public partial class MainWindow : Window
 
         string host = FtpHostBox.Text.Trim();
         string username = FtpUsernameBox.Text.Trim();
-        string password = FtpPasswordBox.Password;
+        string password = CurrentPassword;
         if (host.Length == 0) { ShowFtpLoginError("Enter a hostname."); return; }
         if (!int.TryParse(FtpPortBox.Text.Trim(), out int port) || port is < 1 or > 65535)
         {
@@ -170,7 +208,8 @@ public partial class MainWindow : Window
 
         _remoteClient = client;
         _remoteProtocol = protocol;
-        RemoteCredentialStore.Save(protocol, host, port, username, password);
+        if (RememberLoginCheckBox.IsChecked == true)
+            RemoteCredentialStore.SaveOrUpdate(protocol, host, port, username, password);
 
         FtpLoginPanel.Visibility = Visibility.Collapsed;
         FtpButton.Content = "FTP/SFTP (Connected)";
@@ -209,6 +248,35 @@ public partial class MainWindow : Window
         if (path != "/") RemoteEntries.Add(RemoteEntryItem.ParentDirectory());
         foreach (var entry in entries)
             RemoteEntries.Add(RemoteEntryItem.FromEntry(entry));
+    }
+
+    private bool _remoteRefreshInFlight;
+    private bool _remoteRefreshQueued;
+
+    // Re-lists the currently browsed directory, coalescing overlapping requests into at
+    // most one extra follow-up run - used to refresh the listing as EACH file in a
+    // multi-file upload lands (rather than only once at the very end), without a burst of
+    // near-simultaneous completions (several parallel connections finishing within
+    // milliseconds of each other) piling up redundant concurrent re-lists. Everything
+    // here runs on the UI thread (all callers resume there via await), so these plain
+    // bools are enough - no actual lock needed.
+    private async Task RequestRemoteRefreshAsync()
+    {
+        if (_remoteRefreshInFlight) { _remoteRefreshQueued = true; return; }
+
+        _remoteRefreshInFlight = true;
+        try
+        {
+            do
+            {
+                _remoteRefreshQueued = false;
+                await RemoteNavigateAsync(_remotePath);
+            } while (_remoteRefreshQueued);
+        }
+        finally
+        {
+            _remoteRefreshInFlight = false;
+        }
     }
 
     private static string CombineRemotePath(string basePath, string name)
@@ -272,6 +340,11 @@ public partial class MainWindow : Window
         await UploadDroppedFilesAsync(paths);
     }
 
+    // Upper bound on how many simultaneous connections a single upload batch opens (the
+    // primary connection plus clones - see IRemoteFileClient.CloneAsync). Keeps a huge
+    // drag-drop from hammering the server with dozens of parallel logins at once.
+    private const int MaxConcurrentUploads = 4;
+
     private async Task UploadDroppedFilesAsync(IEnumerable<string> paths)
     {
         if (_remoteClient == null) return;
@@ -280,27 +353,80 @@ public partial class MainWindow : Window
         var localFiles = paths.Where(File.Exists).ToList();
         if (localFiles.Count == 0) return;
 
-        var errors = new List<string>();
-        int uploaded = 0;
-        foreach (var path in localFiles)
+        long totalBytes = Math.Max(1, localFiles.Sum(p => new FileInfo(p).Length));
+        var uploadedBytesBox = new long[1];
+        var uploadedCountBox = new int[1];
+        var errors = new System.Collections.Concurrent.ConcurrentBag<string>();
+
+        UploadProgressBar.Maximum = totalBytes;
+        UploadProgressBar.Value = 0;
+        UploadProgressText.Text = $"Uploading 0 of {localFiles.Count} file(s)...";
+
+        // Open additional connections (up to MaxConcurrentUploads total, including the
+        // primary) so files can actually transfer in parallel - both FluentFTP's and
+        // SSH.NET's clients are documented as unsafe for concurrent calls on one instance,
+        // so real parallelism needs real separate connections, not just separate Tasks
+        // sharing the one client. Falls back to fewer connections (down to just the
+        // primary) if a clone attempt fails, rather than aborting the whole upload.
+        var clients = new List<IRemoteFileClient> { _remoteClient };
+        int wantedConnections = Math.Min(MaxConcurrentUploads, localFiles.Count);
+        for (int i = 1; i < wantedConnections; i++)
         {
-            string name = Path.GetFileName(path);
-            ShowStatus($"Uploading {name}...");
-            try
+            try { clients.Add(await _remoteClient.CloneAsync()); }
+            catch { break; }
+        }
+
+        var buckets = new List<string>[clients.Count];
+        for (int i = 0; i < buckets.Length; i++) buckets[i] = new List<string>();
+        for (int i = 0; i < localFiles.Count; i++) buckets[i % buckets.Length].Add(localFiles[i]);
+
+        async Task UploadBucketAsync(IRemoteFileClient client, List<string> files)
+        {
+            foreach (var path in files)
             {
-                await _remoteClient.UploadFileAsync(path, _remotePath, name);
-                uploaded++;
-            }
-            catch (Exception ex)
-            {
-                errors.Add($"{name}: {ex.Message}");
+                string name = Path.GetFileName(path);
+                long lastReported = 0;
+                var progress = new Progress<long>(current =>
+                {
+                    long delta = current - lastReported;
+                    lastReported = current;
+                    long newTotal = Interlocked.Add(ref uploadedBytesBox[0], delta);
+                    UploadProgressBar.Value = Math.Min(newTotal, UploadProgressBar.Maximum);
+                    UploadProgressText.Text = $"Uploading {name}... ({uploadedCountBox[0]} of {localFiles.Count} done)";
+                });
+
+                try
+                {
+                    await client.UploadFileAsync(path, _remotePath, name, progress);
+                    Interlocked.Increment(ref uploadedCountBox[0]);
+                    // Refresh the listing as soon as THIS file lands, rather than waiting
+                    // for every parallel upload to finish - coalesced (see
+                    // RequestRemoteRefreshAsync) so a burst of near-simultaneous
+                    // completions across buckets doesn't pile up overlapping re-lists.
+                    await RequestRemoteRefreshAsync();
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{name}: {ex.Message}");
+                }
             }
         }
 
-        await RemoteNavigateAsync(_remotePath);
-        ShowStatus($"Uploaded {uploaded} of {localFiles.Count} file(s) to {_remotePath}.");
+        await Task.WhenAll(buckets.Select((bucket, i) => UploadBucketAsync(clients[i], bucket)));
 
-        if (errors.Count > 0)
+        // Only dispose the EXTRA connections opened above - the primary one stays open
+        // for continued browsing.
+        foreach (var extra in clients.Skip(1)) extra.Dispose();
+
+        int uploaded = uploadedCountBox[0];
+        UploadProgressBar.Value = UploadProgressBar.Maximum;
+        UploadProgressText.Text = $"Uploaded {uploaded} of {localFiles.Count} file(s).";
+
+        await RequestRemoteRefreshAsync();
+        ShowStatus($"Uploaded {uploaded} of {localFiles.Count} file(s) to {_remotePath}" +
+            (clients.Count > 1 ? $" using {clients.Count} parallel connections." : "."));
+
+        if (!errors.IsEmpty)
             MessageBox.Show(this, "Some files could not be uploaded:\n" + string.Join("\n", errors),
                 "Upload errors", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
@@ -470,6 +596,7 @@ public partial class MainWindow : Window
                 SaveWithRetry(entry);
                 entry.IsDirty = false;
                 entry.RefreshGpsStatus();
+                entry.RefreshFileMetadata();
                 applied++;
                 undoEntries.Add((entry, snapshots));
             }
@@ -1396,6 +1523,7 @@ public partial class MainWindow : Window
                 SaveWithRetry(entry);
                 entry.IsDirty = false;
                 entry.RefreshGpsStatus();
+                entry.RefreshFileMetadata();
             }
             catch (Exception ex)
             {
@@ -1868,6 +1996,7 @@ public partial class MainWindow : Window
                 SaveWithRetry(entry);
                 entry.IsDirty = false;
                 entry.RefreshGpsStatus();
+                entry.RefreshFileMetadata();
 
                 applied++;
                 undoEntries.Add((entry, snapshots));
@@ -1967,6 +2096,7 @@ public partial class MainWindow : Window
                 SaveWithRetry(entry);
                 entry.IsDirty = false;
                 entry.RefreshGpsStatus();
+                entry.RefreshFileMetadata();
 
                 applied++;
                 undoEntries.Add((entry, new List<TagSnapshot> { snapshot }));
@@ -2018,6 +2148,7 @@ public partial class MainWindow : Window
                 SaveWithRetry(entry);
                 entry.IsDirty = false;
                 entry.RefreshGpsStatus();
+                entry.RefreshFileMetadata();
 
                 applied++;
                 undoEntries.Add((entry, snapshots));

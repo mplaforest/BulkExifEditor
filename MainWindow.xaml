@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.0" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.1" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -66,7 +66,10 @@
                         <TextBlock FontWeight="Bold" Margin="0,0,0,8" Text="Connect to FTP/SFTP server"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <RadioButton x:Name="FtpProtocolRadio" Content="FTP" IsChecked="True" Margin="0,0,16,0" Checked="ProtocolRadio_Checked"/>
-                            <RadioButton x:Name="SftpProtocolRadio" Content="SFTP" Checked="ProtocolRadio_Checked"/>
+                            <RadioButton x:Name="SftpProtocolRadio" Content="SFTP" Margin="0,0,16,0" Checked="ProtocolRadio_Checked"/>
+                            <ComboBox x:Name="SavedLoginsComboBox" Width="220" DisplayMemberPath="Label"
+                                      SelectionChanged="SavedLoginsComboBox_SelectionChanged"
+                                      ToolTip="Servers you've successfully connected to before"/>
                         </StackPanel>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
@@ -96,10 +99,24 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="90"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Password:" VerticalAlignment="Center"/>
-                            <PasswordBox x:Name="FtpPasswordBox" Grid.Column="1"/>
+                            <!-- PasswordBox and this mirror TextBox occupy the same cell, only one
+                                 ever visible - PasswordBox can't bind its Password property (by
+                                 design, for security), so the eye toggle below copies the current
+                                 value across when switching between them rather than keeping both
+                                 permanently in sync. -->
+                            <Grid Grid.Column="1">
+                                <PasswordBox x:Name="FtpPasswordBox"/>
+                                <TextBox x:Name="FtpPasswordVisibleBox" Visibility="Collapsed"/>
+                            </Grid>
+                            <ToggleButton x:Name="ShowPasswordToggle" Grid.Column="2" Content="&#x1F441;"
+                                          Margin="4,0,0,0" Padding="6,2" FontSize="13"
+                                          Checked="ShowPasswordToggle_Changed" Unchecked="ShowPasswordToggle_Changed"
+                                          ToolTip="Show/hide password"/>
                         </Grid>
+                        <CheckBox x:Name="RememberLoginCheckBox" Content="Remember this login" IsChecked="True" Margin="0,0,0,8"/>
                         <TextBlock x:Name="FtpLoginStatusText" Foreground="DarkRed" TextWrapping="Wrap"
                                    Margin="0,0,0,8" Visibility="Collapsed"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -141,13 +158,18 @@
                                      places a bare caret afterward, silently undoing GotFocus's
                                      SelectAll, so the next keystroke inserts into the middle of
                                      this row's existing name instead of replacing it). -->
-                                <TextBox Grid.Column="1" Text="{Binding FileName, Mode=OneWay}"
-                                         BorderThickness="0" Background="Transparent"
-                                         VerticalAlignment="Center" Padding="0"
-                                         PreviewMouseLeftButtonDown="FileNameEditor_PreviewMouseLeftButtonDown"
-                                         GotFocus="FileNameEditor_GotFocus"
-                                         LostFocus="FileNameEditor_LostFocus"
-                                         PreviewKeyDown="FileNameEditor_PreviewKeyDown"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBox Text="{Binding FileName, Mode=OneWay}"
+                                             BorderThickness="0" Background="Transparent" Padding="0"
+                                             PreviewMouseLeftButtonDown="FileNameEditor_PreviewMouseLeftButtonDown"
+                                             GotFocus="FileNameEditor_GotFocus"
+                                             LostFocus="FileNameEditor_LostFocus"
+                                             PreviewKeyDown="FileNameEditor_PreviewKeyDown"/>
+                                    <!-- Size · Type · Last modified, read fresh from disk and
+                                         refreshed after any save/rename/rotate (see
+                                         FileEntry.RefreshFileMetadata). -->
+                                    <TextBlock Text="{Binding MetadataSummary}" FontSize="10" Foreground="Gray"/>
+                                </StackPanel>
                                 <TextBlock Grid.Column="2" Text=" *" VerticalAlignment="Center" FontWeight="Bold"
                                            Foreground="DarkRed"
                                            Visibility="{Binding IsDirty, Converter={StaticResource BoolToVisibilityConverter}}"/>
@@ -277,32 +299,62 @@
                 <!-- Remote FTP/SFTP file browser - shown in place of the Tags editor above
                      while connected. Drag files from the file list onto RemoteListBox to
                      upload them to the currently browsed remote directory. -->
-                <DockPanel x:Name="RemoteBrowserPanelRoot" Grid.Row="0" Visibility="Collapsed">
-                    <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,4" TextWrapping="Wrap">
-                        <Run Text="Remote ("/><Run x:Name="RemoteProtocolText" Text="FTP"/><Run Text=") - drag files here to upload"/>
-                    </TextBlock>
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                        <Button Content="Up" Padding="8,4" Margin="0,0,6,0" Click="RemoteUp_Click"/>
-                        <Button Content="Refresh" Padding="8,4" Margin="0,0,6,0" Click="RemoteRefresh_Click"/>
-                        <Button Content="Disconnect" Padding="8,4" Click="RemoteDisconnect_Click"/>
-                    </StackPanel>
-                    <TextBlock x:Name="RemotePathText" DockPanel.Dock="Top" FontFamily="Consolas" Foreground="Gray"
-                               TextWrapping="Wrap" Margin="0,0,0,6"/>
-                    <TextBlock x:Name="RemoteStatusText" DockPanel.Dock="Top" Foreground="DarkRed"
-                               TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
-                    <ListBox x:Name="RemoteListBox" AllowDrop="True"
-                             Drop="RemoteListBox_Drop" DragEnter="RemoteListBox_DragEnter"
-                             MouseDoubleClick="RemoteListBox_MouseDoubleClick">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Orientation="Horizontal" Margin="2">
-                                    <TextBlock Text="{Binding Icon}" Width="22" FontSize="14"/>
-                                    <TextBlock Text="{Binding Name}"/>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </DockPanel>
+                <Grid x:Name="RemoteBrowserPanelRoot" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="4*"/>
+                        <RowDefinition Height="1*" MinHeight="70"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0">
+                        <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,4" TextWrapping="Wrap">
+                            <Run Text="Remote ("/><Run x:Name="RemoteProtocolText" Text="FTP"/><Run Text=") - drag files here to upload"/>
+                        </TextBlock>
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button Content="Up" Padding="8,4" Margin="0,0,6,0" Click="RemoteUp_Click"/>
+                            <Button Content="Refresh" Padding="8,4" Margin="0,0,6,0" Click="RemoteRefresh_Click"/>
+                            <Button Content="Disconnect" Padding="8,4" Click="RemoteDisconnect_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="RemotePathText" DockPanel.Dock="Top" FontFamily="Consolas" Foreground="Gray"
+                                   TextWrapping="Wrap" Margin="0,0,0,6"/>
+                        <TextBlock x:Name="RemoteStatusText" DockPanel.Dock="Top" Foreground="DarkRed"
+                                   TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
+                        <!-- GridView (not the file list's custom template) since this is
+                             explicitly a "file manager" view with several columns of metadata
+                             to line up, same idiom as Explorer's Details view. -->
+                        <ListView x:Name="RemoteListBox" AllowDrop="True"
+                                  Drop="RemoteListBox_Drop" DragEnter="RemoteListBox_DragEnter"
+                                  MouseDoubleClick="RemoteListBox_MouseDoubleClick">
+                            <ListView.View>
+                                <GridView>
+                                    <GridViewColumn Header="" Width="28">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Icon}" FontSize="13"/>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn Header="Name" Width="220" DisplayMemberBinding="{Binding Name}"/>
+                                    <GridViewColumn Header="Size" Width="80" DisplayMemberBinding="{Binding SizeText}"/>
+                                    <GridViewColumn Header="Type" Width="80" DisplayMemberBinding="{Binding TypeText}"/>
+                                    <GridViewColumn Header="Modified" Width="130" DisplayMemberBinding="{Binding ModifiedText}"/>
+                                    <GridViewColumn Header="Permissions" Width="90" DisplayMemberBinding="{Binding PermissionsText}"/>
+                                </GridView>
+                            </ListView.View>
+                        </ListView>
+                    </DockPanel>
+
+                    <!-- Upload progress - about 20% of the remote panel's height (the 4*/1*
+                         row split above), always present rather than appearing/disappearing,
+                         so it's a stable place to glance at during a drag-drop upload. -->
+                    <Border Grid.Row="1" BorderBrush="Gray" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Text="Upload Progress" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="UploadProgressText" DockPanel.Dock="Bottom" TextWrapping="Wrap"
+                                       Margin="0,4,0,0" Text="No upload in progress."/>
+                            <ProgressBar x:Name="UploadProgressBar" Height="18" Minimum="0" Maximum="100" Value="0"/>
+                        </DockPanel>
+                    </Border>
+                </Grid>
             </Grid>
 
             <GridSplitter Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>

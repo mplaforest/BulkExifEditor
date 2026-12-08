@@ -71,6 +71,58 @@ public class FileEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(MissingGps));
     }
 
+    // File Size/Last Modified shown in the file list (see MainWindow.xaml) - both read
+    // fresh from disk on every binding pull rather than being cached fields, so this just
+    // needs to raise PropertyChanged after anything that actually touches the file on
+    // disk (saves, rotations, renames) for the UI to pick up the new values.
+    public string FileSizeText
+    {
+        get
+        {
+            try { return FormatFileSize(new FileInfo(FilePath).Length); }
+            catch { return "?"; }
+        }
+    }
+
+    public string FileTypeText
+    {
+        get
+        {
+            string ext = Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant();
+            return ext.Length == 0 ? "?" : ext;
+        }
+    }
+
+    public string LastModifiedText
+    {
+        get
+        {
+            try { return File.GetLastWriteTime(FilePath).ToString("yyyy-MM-dd HH:mm"); }
+            catch { return "?"; }
+        }
+    }
+
+    public static string FormatFileSize(long bytes)
+    {
+        string[] units = { "B", "KB", "MB", "GB" };
+        double size = bytes;
+        int unit = 0;
+        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
+        return unit == 0 ? $"{size:0} {units[unit]}" : $"{size:0.#} {units[unit]}";
+    }
+
+    // One combined string for the file list's secondary metadata line (see MainWindow.xaml)
+    // rather than three separate bound TextBlocks, since they're always shown together.
+    public string MetadataSummary => $"{FileSizeText} · {FileTypeText} · {LastModifiedText}";
+
+    public void RefreshFileMetadata()
+    {
+        OnPropertyChanged(nameof(FileSizeText));
+        OnPropertyChanged(nameof(FileTypeText));
+        OnPropertyChanged(nameof(LastModifiedText));
+        OnPropertyChanged(nameof(MetadataSummary));
+    }
+
     private static int GetOrientation(ImageFile image)
     {
         try
@@ -180,6 +232,7 @@ public class FileEntry : INotifyPropertyChanged
             Edit.Reset();
             IsDirty = false;
             OnPropertyChanged(nameof(Image));
+            RefreshFileMetadata();
             return null;
         }
         catch (Exception ex)
@@ -287,6 +340,7 @@ public class FileEntry : INotifyPropertyChanged
 
             Thumbnail = TryLoadThumbnail(FilePath, GetOrientation(Image));
             OnPropertyChanged(nameof(Thumbnail));
+            RefreshFileMetadata();
             return null;
         }
         catch (Exception ex)
@@ -347,6 +401,7 @@ public class FileEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(FilePath));
         OnPropertyChanged(nameof(FileName));
         OnPropertyChanged(nameof(DisplayName));
+        RefreshFileMetadata();
         return null;
     }
 
