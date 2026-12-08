@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.1" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.2" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -71,6 +71,11 @@
                                       SelectionChanged="SavedLoginsComboBox_SelectionChanged"
                                       ToolTip="Servers you've successfully connected to before"/>
                         </StackPanel>
+                        <!-- FTP-only (SFTP is always encrypted via SSH, nothing to toggle) -
+                             forces explicit AUTH TLS (FTPS) rather than leaving encryption to
+                             auto-detection, so the connection is verifiably encrypted rather
+                             than silently falling back to plaintext. -->
+                        <CheckBox x:Name="UseFtpsCheckBox" Content="Encrypt connection (FTPS)" IsChecked="True" Margin="0,0,0,8"/>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="90"/>

@@ -159,6 +159,9 @@ public partial class MainWindow : Window
         // default - leaves a genuinely custom port alone when just toggling the radio.
         if (FtpPortBox.Text == (sftp ? "21" : "22"))
             FtpPortBox.Text = sftp ? "22" : "21";
+
+        // FTPS only applies to FTP - SSH (SFTP) is always encrypted, nothing to toggle.
+        UseFtpsCheckBox.Visibility = sftp ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void FtpLoginCancel_Click(object sender, RoutedEventArgs e)
@@ -191,15 +194,32 @@ public partial class MainWindow : Window
         FtpConnectButton.IsEnabled = false;
         ShowStatus($"Connecting to {host}...");
 
+        bool useEncryption = protocol == RemoteProtocol.Sftp || UseFtpsCheckBox.IsChecked == true;
+
         var client = RemoteFileClientFactory.Create(protocol);
         try
         {
-            await client.ConnectAsync(host, port, username, password);
+            await client.ConnectAsync(host, port, username, password, useEncryption);
         }
         catch (Exception ex)
         {
             client.Dispose();
-            ShowFtpLoginError($"Could not connect: {ex.Message}");
+            // A connect timeout (see RemoteFileClient's ConnectTimeout/ConnectionInfo.
+            // Timeout) most often means the port/protocol combination is wrong - e.g.
+            // SFTP picked for a host that only speaks FTP - rather than the server being
+            // generally unreachable, so say so rather than just surfacing the raw
+            // exception text.
+            bool looksLikeTimeout = ex.GetType().Name.Contains("Timeout", StringComparison.OrdinalIgnoreCase) ||
+                ex.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase) ||
+                ex.Message.Contains("milliseconds", StringComparison.OrdinalIgnoreCase) ||
+                ex.Message.Contains("establish", StringComparison.OrdinalIgnoreCase) ||
+                ex is TimeoutException || ex is System.Net.Sockets.SocketException;
+            string hint = looksLikeTimeout
+                ? $" This often means {(protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP")} isn't actually " +
+                  $"what this host/port combination speaks - try switching to " +
+                  $"{(protocol == RemoteProtocol.Sftp ? "FTP" : "SFTP")} instead."
+                : "";
+            ShowFtpLoginError($"Could not connect: {ex.Message}{hint}");
             ShowStatus("");
             FtpConnectButton.IsEnabled = true;
             return;
