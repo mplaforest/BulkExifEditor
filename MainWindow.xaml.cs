@@ -222,7 +222,14 @@ public partial class MainWindow : Window
         _remoteClient = client;
         _remoteProtocol = protocol;
         if (RememberLoginCheckBox.IsChecked == true)
+        {
             RemoteCredentialStore.SaveOrUpdate(protocol, host, port, username, password);
+            // PopulateSavedLoginsComboBox was previously only ever called once, from the
+            // constructor - a login saved during the running session never appeared in
+            // the dropdown until the app was restarted. Refresh it now so it shows up
+            // immediately.
+            PopulateSavedLoginsComboBox();
+        }
 
         ConnectionStatusLight.Fill = Brushes.LimeGreen;
         ConnectionStatusLight.ToolTip = $"Connected to {host}";

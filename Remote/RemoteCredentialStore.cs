@@ -28,7 +28,15 @@ public class SavedRemoteCredentials
 
 public static class RemoteCredentialStore
 {
-    private static readonly string FilePath = Path.Combine(AppContext.BaseDirectory, "FtpCredentials.json");
+    // NOT next to the exe (AppContext.BaseDirectory) - that directory is exactly what
+    // gets deleted and recreated by this project's own build→publish workflow (see
+    // memory: "delete bin\Release fully, not overwrite, before every publish"), which was
+    // silently wiping every saved login on the very next shipped version. A per-user
+    // AppData folder survives republishes, reinstalls, and even uninstalling/reinstalling
+    // the app entirely.
+    private static readonly string FilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "ExifBatchEditor", "FtpCredentials.json");
 
     // Order is "most recently used first" - SaveOrUpdate always moves the matching (or
     // new) entry to the front, so the saved-logins dropdown's default/top entry is
@@ -36,6 +44,7 @@ public static class RemoteCredentialStore
     // login version had before it became a list.
     public static List<SavedRemoteCredentials> LoadAll()
     {
+        MigrateFromOldLocationIfNeeded();
         if (!File.Exists(FilePath)) return new();
         try
         {
@@ -71,7 +80,28 @@ public static class RemoteCredentialStore
             EncryptedPasswordBase64 = encryptedBase64,
         });
 
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(all));
+    }
+
+    // One-time recovery for anything saved before the fix above moved this file out of
+    // the exe's own (publish-wiped) directory - if the new location has nothing yet but
+    // the old spot still does, copy it over once rather than silently losing it.
+    private static void MigrateFromOldLocationIfNeeded()
+    {
+        if (File.Exists(FilePath)) return;
+        string oldPath = Path.Combine(AppContext.BaseDirectory, "FtpCredentials.json");
+        if (!File.Exists(oldPath)) return;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.Copy(oldPath, FilePath);
+        }
+        catch
+        {
+            // Best-effort - if this fails, LoadAll just returns empty as it always did.
+        }
     }
 
     // Decrypts a saved entry's password, or null if it can't be decrypted (e.g. the file
