@@ -44,6 +44,7 @@ public partial class ServersWindow : Window
         PortBox.Text = "21";
         UsernameBox.Text = "";
         SetPassword("");
+        DefaultPathBox.Text = "";
     }
 
     private void LoadLogin(SavedRemoteCredentials login)
@@ -52,6 +53,7 @@ public partial class ServersWindow : Window
         PortBox.Text = login.Port.ToString();
         UsernameBox.Text = login.Username;
         SetPassword(RemoteCredentialStore.TryDecryptPassword(login) ?? "");
+        DefaultPathBox.Text = login.DefaultPath;
     }
 
     // Same eye-toggle mirror pattern as the main login bar - PasswordBox can't bind its
@@ -81,11 +83,13 @@ public partial class ServersWindow : Window
         }
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    private async void Save_Click(object sender, RoutedEventArgs e)
     {
+        ErrorText.Visibility = Visibility.Collapsed;
         string host = HostBox.Text.Trim();
         string username = UsernameBox.Text.Trim();
         string password = CurrentPassword;
+        string defaultPath = DefaultPathBox.Text.Trim();
         if (host.Length == 0) { ShowError("Enter a hostname."); return; }
         if (!int.TryParse(PortBox.Text.Trim(), out int port) || port is < 1 or > 65535)
         {
@@ -94,7 +98,42 @@ public partial class ServersWindow : Window
         }
 
         var protocol = port == 22 ? RemoteProtocol.Sftp : RemoteProtocol.Ftp;
-        RemoteCredentialStore.SaveOrUpdate(protocol, host, port, username, password);
+
+        // Default Path is only worth checking if one was actually entered - an empty path
+        // just means "start at the server root," always valid. Validated by actually
+        // connecting and checking it exists, since there's no way to know a remote
+        // directory exists without asking the real server (same approach as Mark1Ftp's own
+        // Default Path field). Uses DirectoryExistsAsync specifically, not a plain listing -
+        // some FTP servers return an empty listing rather than an error for a path that
+        // doesn't exist, which would otherwise silently accept a bad path.
+        if (defaultPath.Length > 0)
+        {
+            SaveButton.IsEnabled = false;
+            var client = RemoteFileClientFactory.Create(protocol);
+            try
+            {
+                await client.ConnectAsync(host, port, username, password);
+                if (!await client.DirectoryExistsAsync(defaultPath))
+                {
+                    ShowError($"Invalid directory: {defaultPath}");
+                    SaveButton.IsEnabled = true;
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowError($"Could not connect to verify the default path: {ex.Message}");
+                SaveButton.IsEnabled = true;
+                return;
+            }
+            finally
+            {
+                client.Dispose();
+            }
+            SaveButton.IsEnabled = true;
+        }
+
+        RemoteCredentialStore.SaveOrUpdate(protocol, host, port, username, password, defaultPath);
         DialogResult = true;
     }
 

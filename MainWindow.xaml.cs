@@ -346,7 +346,17 @@ public partial class MainWindow : Window
         RemoteBrowserPanelRoot.Visibility = Visibility.Visible;
         RemoteListBox.ItemsSource = RemoteEntries;
 
-        await RemoteNavigateAsync("/");
+        // Navigates straight to this login's Default Path (File>Servers) if one is saved,
+        // regardless of whether "remember this login" is checked on THIS connect attempt -
+        // same behavior as Mark1Ftp's own Default Path field. RemoteNavigateAsync already
+        // surfaces its own clear error if the saved path no longer exists, rather than
+        // silently falling back to root.
+        var savedMatch = RemoteCredentialStore.LoadAll().FirstOrDefault(c =>
+            c.Protocol == protocol &&
+            string.Equals(c.Host, host, StringComparison.OrdinalIgnoreCase) &&
+            c.Port == port &&
+            string.Equals(c.Username, username, StringComparison.Ordinal));
+        await RemoteNavigateAsync(!string.IsNullOrWhiteSpace(savedMatch?.DefaultPath) ? savedMatch!.DefaultPath : "/");
         ShowStatus($"Connected to {host}.");
     }
 

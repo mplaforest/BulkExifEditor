@@ -24,6 +24,11 @@ public class SavedRemoteCredentials
     // instead of the full "[FTP] user@host" identifier once assigned.
     public string Alias { get; set; } = "";
 
+    // Set via File>Servers - the remote browser navigates here automatically right after
+    // connecting with this saved login, instead of starting at "/" (same behavior as
+    // Mark1Ftp's own Default Path field).
+    public string DefaultPath { get; set; } = "";
+
     // The full "[FTP] user@host[:port]" identifier, regardless of whether an alias is set -
     // shown in the Servers/Book Marks window so a row is always identifiable even when
     // editing its alias.
@@ -67,8 +72,12 @@ public static class RemoteCredentialStore
     }
 
     // Adds a new saved login, or updates (and moves to the front) the existing one for
-    // the same protocol+host+port+username if one's already saved.
-    public static void SaveOrUpdate(RemoteProtocol protocol, string host, int port, string username, string password)
+    // the same protocol+host+port+username if one's already saved. defaultPath is only
+    // passed from ServersWindow (which has a field for it) - omitting it (the normal
+    // connect-login path) preserves whatever was already saved rather than blanking it.
+    // Alias is always preserved from the matched entry regardless - there's no path that
+    // should ever change it except File>Book Marks itself.
+    public static void SaveOrUpdate(RemoteProtocol protocol, string host, int port, string username, string password, string? defaultPath = null)
     {
         var all = LoadAll();
         string encryptedBase64 = Convert.ToBase64String(
@@ -79,6 +88,8 @@ public static class RemoteCredentialStore
             string.Equals(c.Host, host, StringComparison.OrdinalIgnoreCase) &&
             c.Port == port &&
             string.Equals(c.Username, username, StringComparison.Ordinal));
+        string alias = existing?.Alias ?? "";
+        string resolvedDefaultPath = defaultPath ?? existing?.DefaultPath ?? "";
         if (existing != null) all.Remove(existing);
 
         all.Insert(0, new SavedRemoteCredentials
@@ -88,6 +99,8 @@ public static class RemoteCredentialStore
             Port = port,
             Username = username,
             EncryptedPasswordBase64 = encryptedBase64,
+            Alias = alias,
+            DefaultPath = resolvedDefaultPath,
         });
 
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);

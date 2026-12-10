@@ -29,6 +29,12 @@ public interface IRemoteFileClient : IDisposable
 
     Task<List<RemoteEntry>> ListDirectoryAsync(string path);
 
+    // Used by ServersWindow to validate a Default Path before saving it - a plain
+    // ListDirectoryAsync on a non-existent path isn't reliable for this (some FTP servers
+    // return an empty listing rather than an error for a missing directory), so this
+    // needs its own dedicated existence check rather than reusing the listing call.
+    Task<bool> DirectoryExistsAsync(string path);
+
     // bytesProgress, if given, reports CUMULATIVE bytes transferred for this one file
     // (0..file size) - used to drive the aggregate upload progress bar across however
     // many files/connections are uploading at once (see MainWindow.UploadDroppedFilesAsync).
@@ -126,6 +132,12 @@ public sealed class FtpRemoteClient : IRemoteFileClient
             ? null
             : new Progress<FtpProgress>(p => bytesProgress.Report(p.TransferredBytes));
         await _client.UploadFile(localPath, remotePath, FtpRemoteExists.Overwrite, createRemoteDir: true, progress: progress);
+    }
+
+    public async Task<bool> DirectoryExistsAsync(string path)
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        return await _client.DirectoryExists(path);
     }
 
     public async Task<IRemoteFileClient> CloneAsync()
@@ -241,6 +253,15 @@ public sealed class SftpRemoteClient : IRemoteFileClient
     {
         if (_client == null) throw new InvalidOperationException("Not connected.");
         _client.CreateDirectory(path);
+    });
+
+    // SftpClient.Exists() alone would also match a plain FILE with this exact path - the
+    // IsDirectory check is what actually confirms it's a directory, not just "something is
+    // there".
+    public Task<bool> DirectoryExistsAsync(string path) => Task.Run(() =>
+    {
+        if (_client == null) throw new InvalidOperationException("Not connected.");
+        return _client.Exists(path) && _client.GetAttributes(path).IsDirectory;
     });
 
     public void Dispose() => _client?.Dispose();

@@ -27,10 +27,14 @@
                           Checked="ShowPasswordToggle_Changed" Unchecked="ShowPasswordToggle_Changed"/>
         </Grid>
 
+        <TextBlock Text="Default Path (optional):" Margin="0,0,0,4"/>
+        <TextBox x:Name="DefaultPathBox" Margin="0,0,0,2" ToolTip="Navigated to automatically right after connecting with this saved login - validated against the real server when you click Save."/>
+        <TextBlock Text="Validated by connecting and listing it when you click Save - leave blank to start at the server root." FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
         <TextBlock x:Name="ErrorText" Foreground="DarkRed" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,10"/>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Content="Save" Padding="12,4" Margin="0,0,8,0" Click="Save_Click" IsDefault="True"/>
+            <Button x:Name="SaveButton" Content="Save" Padding="12,4" Margin="0,0,8,0" Click="Save_Click" IsDefault="True"/>
             <Button Content="Cancel" Padding="12,4" IsCancel="True"/>
         </StackPanel>
     </StackPanel>
