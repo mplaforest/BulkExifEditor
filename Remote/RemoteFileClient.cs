@@ -85,6 +85,22 @@ public sealed class FtpRemoteClient : IRemoteFileClient
         // validation trades some MITM protection for not failing closed on a real, working
         // server. Harmless when the connection ends up unencrypted (nothing to validate).
         _client.Config.ValidateAnyCertificate = true;
+
+        var settings = TransferSettings.Load();
+        // FluentFTP's FtpDataType only has ASCII/Binary (no true "auto-detect" value) -
+        // Auto and Binary end up equivalent here, which also happens to be FluentFTP's own
+        // default. ASCII has no real use case for this app (it only ever transfers photo/
+        // binary files) but is exposed in the Transfer menu for parity since it was asked
+        // for explicitly.
+        var dataType = settings.DataType == TransferDataType.Ascii ? FtpDataType.ASCII : FtpDataType.Binary;
+        _client.Config.UploadDataType = dataType;
+        _client.Config.DownloadDataType = dataType;
+        if (settings.SpeedLimitEnabled)
+        {
+            _client.Config.UploadRateLimit = (uint)settings.UploadLimitKiBs;
+            _client.Config.DownloadRateLimit = (uint)settings.DownloadLimitKiBs;
+        }
+
         // AutoConnect (not a forced EncryptionMode) auto-detects whether the server offers
         // a certificate and uses FTPS if so, plain FTP if not - "smart enough to recognize
         // when FTPS is available" per explicit request, rather than a user-facing toggle.
@@ -184,11 +200,19 @@ public sealed class SftpRemoteClient : IRemoteFileClient
     {
         if (_client == null) throw new InvalidOperationException("Not connected.");
         string remotePath = remoteDirectory.TrimEnd('/') + "/" + remoteFileName;
+        var settings = TransferSettings.Load();
+        // SSH.NET has no native rate-limit option (unlike FluentFTP's Config.
+        // UploadRateLimit) - SpeedLimiter throttles manually from the same cumulative-
+        // bytes-uploaded callback already used for progress reporting below.
+        var limiter = new SpeedLimiter(settings.SpeedLimitEnabled ? settings.UploadLimitKiBs * 1024L : 0);
+        ulong lastUploaded = 0;
         using var stream = File.OpenRead(localPath);
-        if (bytesProgress == null)
-            _client.UploadFile(stream, remotePath, canOverride: true);
-        else
-            _client.UploadFile(stream, remotePath, canOverride: true, uploaded => bytesProgress.Report((long)uploaded));
+        _client.UploadFile(stream, remotePath, canOverride: true, uploaded =>
+        {
+            limiter.Throttle((long)(uploaded - lastUploaded));
+            lastUploaded = uploaded;
+            bytesProgress?.Report((long)uploaded);
+        });
     });
 
     public async Task<IRemoteFileClient> CloneAsync()

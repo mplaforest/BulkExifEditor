@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.12" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.13" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -18,16 +18,40 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Toolbar -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,8">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button x:Name="FtpButton" Content="FTP/SFTP..." Padding="8,4" Click="FtpButton_Click"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal">
-                <Button x:Name="AddFilesButton" Content="Add Files..." Padding="8,4" Margin="0,0,6,0" Click="AddFiles_Click"/>
-                <Button x:Name="AddFolderButton" Content="Add Folder..." Padding="8,4" Click="AddFolder_Click"/>
-            </StackPanel>
-        </DockPanel>
+        <!-- Menu bar - darker than the rest of the UI so it reads as its own strip of
+             chrome, same convention as Mark1Ftp's menu bar. Replaces the old toolbar
+             buttons entirely (Add Files/Add Folder/FTP/SFTP... all moved in here). -->
+        <Menu x:Name="MainMenuBar" Grid.Row="0" Margin="0,0,0,8" Background="#FFB0B0B0" BorderBrush="#FF888888" BorderThickness="0,0,0,1">
+            <MenuItem Header="Files">
+                <MenuItem x:Name="AddFilesButton" Header="Add Files..." Click="AddFiles_Click"/>
+                <MenuItem x:Name="AddFolderButton" Header="Add Folders..." Click="AddFolder_Click"/>
+                <Separator/>
+                <!-- Servers and Book Marks both open the same saved-logins window - an
+                     alias assigned there IS the "book mark", not a separate feature. -->
+                <MenuItem Header="Servers" Click="ServersMenuItem_Click"/>
+                <MenuItem Header="Book Marks" Click="ServersMenuItem_Click"/>
+            </MenuItem>
+            <MenuItem Header="Transfer">
+                <MenuItem Header="Transfer Type">
+                    <MenuItem x:Name="TransferTypeAutoItem" Header="Auto" IsCheckable="True" Tag="Auto" Click="TransferType_Click"/>
+                    <MenuItem x:Name="TransferTypeAsciiItem" Header="ASCII" IsCheckable="True" Tag="Ascii" Click="TransferType_Click"/>
+                    <MenuItem x:Name="TransferTypeBinaryItem" Header="Binary" IsCheckable="True" Tag="Binary" Click="TransferType_Click"/>
+                </MenuItem>
+                <MenuItem Header="Concurrent Transfers">
+                    <MenuItem x:Name="ConcurrentTransfers1Item" Header="1" IsCheckable="True" Tag="1" Click="ConcurrentTransfers_Click"/>
+                    <MenuItem x:Name="ConcurrentTransfers2Item" Header="2" IsCheckable="True" Tag="2" Click="ConcurrentTransfers_Click"/>
+                    <MenuItem x:Name="ConcurrentTransfers3Item" Header="3" IsCheckable="True" Tag="3" Click="ConcurrentTransfers_Click"/>
+                    <MenuItem x:Name="ConcurrentTransfers4Item" Header="4" IsCheckable="True" Tag="4" Click="ConcurrentTransfers_Click"/>
+                    <MenuItem x:Name="ConcurrentTransfers5Item" Header="5" IsCheckable="True" Tag="5" Click="ConcurrentTransfers_Click"/>
+                </MenuItem>
+                <MenuItem Header="Speed..." Click="SpeedMenuItem_Click"/>
+                <Separator/>
+                <MenuItem Header="Logs" Click="LogsMenuItem_Click"/>
+            </MenuItem>
+            <!-- No sub-items, so this fires Click directly instead of opening a dropdown -
+                 same toggle behavior the old FTP/SFTP... toolbar button had. -->
+            <MenuItem x:Name="FtpButton" Header="FTP" Click="FtpButton_Click"/>
+        </Menu>
 
         <!-- Loading progress (hidden unless a load is in progress) -->
         <StackPanel x:Name="LoadingPanel" Grid.Row="1" Margin="0,0,0,8" Visibility="Collapsed">

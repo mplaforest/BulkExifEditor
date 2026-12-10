@@ -20,10 +20,20 @@ public class SavedRemoteCredentials
     // blob is useless without the matching account anyway so no point risking exposure.
     public string EncryptedPasswordBase64 { get; set; } = "";
 
+    // Set via File>Book Marks - optional friendly name shown in the saved-logins dropdown
+    // instead of the full "[FTP] user@host" identifier once assigned.
+    public string Alias { get; set; } = "";
+
+    // The full "[FTP] user@host[:port]" identifier, regardless of whether an alias is set -
+    // shown in the Servers/Book Marks window so a row is always identifiable even when
+    // editing its alias.
+    [JsonIgnore]
+    public string FullIdentifier => $"[{(Protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP")}] {Username}@{Host}" +
+        (Port == (Protocol == RemoteProtocol.Sftp ? 22 : 21) ? "" : $":{Port}");
+
     // Shown in the saved-logins dropdown - not persisted, just a display convenience.
     [JsonIgnore]
-    public string Label => $"[{(Protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP")}] {Username}@{Host}" +
-        (Port == (Protocol == RemoteProtocol.Sftp ? 22 : 21) ? "" : $":{Port}");
+    public string Label => string.IsNullOrWhiteSpace(Alias) ? FullIdentifier : Alias;
 }
 
 public static class RemoteCredentialStore
@@ -80,6 +90,14 @@ public static class RemoteCredentialStore
             EncryptedPasswordBase64 = encryptedBase64,
         });
 
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(all));
+    }
+
+    // Used by ServersWindow (File>Servers / File>Book Marks) to persist alias edits and
+    // deletions made there in one shot, rather than needing a per-field update method.
+    public static void SaveAll(List<SavedRemoteCredentials> all)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(all));
     }

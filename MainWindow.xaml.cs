@@ -39,6 +39,7 @@ public partial class MainWindow : Window
         FileListBox.ItemsSource = Files;
         TagGrid.ItemsSource = CurrentTags;
         PopulateSavedLoginsComboBox();
+        InitializeTransferMenuCheckedState();
         Files.CollectionChanged += (_, _) => RecomputeLocalPathBreadcrumb();
 
         _editRecomputeTimer.Tick += (_, _) =>
@@ -96,6 +97,76 @@ public partial class MainWindow : Window
             ? Visibility.Collapsed
             : Visibility.Visible;
         if (FtpLoginPanel.Visibility == Visibility.Visible) FtpHostBox.Focus();
+    }
+
+    // --- Menu bar: Files > Servers / Book Marks, Transfer > * ---
+
+    private void ServersMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new ServersWindow { Owner = this };
+        if (window.ShowDialog() == true) PopulateSavedLoginsComboBox();
+    }
+
+    private void LogsMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        new LogsWindow { Owner = this }.ShowDialog();
+    }
+
+    private void SpeedMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        new SpeedLimitWindow { Owner = this }.ShowDialog();
+    }
+
+    // Sets the initial checkmarks on the Transfer Type / Concurrent Transfers submenus
+    // from whatever was last saved - called once from the constructor, since these are
+    // plain MenuItems (not bound to a settings object) and otherwise would always show
+    // unchecked at startup regardless of the persisted value.
+    private void InitializeTransferMenuCheckedState()
+    {
+        var settings = TransferSettings.Load();
+        TransferTypeAutoItem.IsChecked = settings.DataType == TransferDataType.Auto;
+        TransferTypeAsciiItem.IsChecked = settings.DataType == TransferDataType.Ascii;
+        TransferTypeBinaryItem.IsChecked = settings.DataType == TransferDataType.Binary;
+
+        var concurrentItems = new[]
+        {
+            ConcurrentTransfers1Item, ConcurrentTransfers2Item, ConcurrentTransfers3Item,
+            ConcurrentTransfers4Item, ConcurrentTransfers5Item,
+        };
+        for (int i = 0; i < concurrentItems.Length; i++)
+            concurrentItems[i].IsChecked = settings.ConcurrentTransfers == i + 1;
+    }
+
+    // IsCheckable MenuItems aren't mutually exclusive on their own (no QActionGroup
+    // equivalent) - each handler below manually unchecks its siblings to fake a radio
+    // group, same visual result as Mark1Ftp's QActionGroup-based Transfer Type/Concurrent
+    // Transfers menus.
+    private void TransferType_Click(object sender, RoutedEventArgs e)
+    {
+        var clicked = (MenuItem)sender;
+        var type = Enum.Parse<TransferDataType>((string)clicked.Tag);
+        foreach (var item in new[] { TransferTypeAutoItem, TransferTypeAsciiItem, TransferTypeBinaryItem })
+            item.IsChecked = item == clicked;
+
+        var settings = TransferSettings.Load();
+        settings.DataType = type;
+        TransferSettings.Save(settings);
+    }
+
+    private void ConcurrentTransfers_Click(object sender, RoutedEventArgs e)
+    {
+        var clicked = (MenuItem)sender;
+        int count = int.Parse((string)clicked.Tag);
+        var concurrentItems = new[]
+        {
+            ConcurrentTransfers1Item, ConcurrentTransfers2Item, ConcurrentTransfers3Item,
+            ConcurrentTransfers4Item, ConcurrentTransfers5Item,
+        };
+        foreach (var item in concurrentItems) item.IsChecked = item == clicked;
+
+        var settings = TransferSettings.Load();
+        settings.ConcurrentTransfers = count;
+        TransferSettings.Save(settings);
     }
 
     // Populates the Quick Connect dropdown at startup (the login bar is always visible,
@@ -215,6 +286,11 @@ public partial class MainWindow : Window
             ShowFtpLoginError($"Could not connect: {ex.Message}{hint}");
             ShowStatus("");
             FtpConnectButton.IsEnabled = true;
+            ConnectionLogStore.Append(new ConnectionLogEntry
+            {
+                Timestamp = DateTime.Now, Protocol = protocol, Host = host, Port = port,
+                Username = username, Success = false, Message = ex.Message,
+            });
             return;
         }
         FtpConnectButton.IsEnabled = true;
@@ -252,6 +328,12 @@ public partial class MainWindow : Window
                 "this connection (including the password just sent) is in the open, not encrypted.";
         }
         SecurityIndicatorText.Visibility = Visibility.Visible;
+
+        ConnectionLogStore.Append(new ConnectionLogEntry
+        {
+            Timestamp = DateTime.Now, Protocol = protocol, Host = host, Port = port, Username = username,
+            Success = true, Message = client.IsSecure ? "Connected (encrypted)." : "Connected (unencrypted).",
+        });
 
         TagsPanelRoot.Visibility = Visibility.Collapsed;
         TagsButtonRow.Visibility = Visibility.Collapsed;
@@ -482,9 +564,10 @@ public partial class MainWindow : Window
     }
 
     // Upper bound on how many simultaneous connections a single upload batch opens (the
-    // primary connection plus clones - see IRemoteFileClient.CloneAsync). Keeps a huge
-    // drag-drop from hammering the server with dozens of parallel logins at once.
-    private const int MaxConcurrentUploads = 4;
+    // primary connection plus clones - see IRemoteFileClient.CloneAsync). User-configurable
+    // 1-5 via File>Transfer>Concurrent Transfers; also keeps a huge drag-drop from
+    // hammering the server with dozens of parallel logins at once.
+    private static int MaxConcurrentUploads => TransferSettings.Load().ConcurrentTransfers;
 
     private readonly ObservableCollection<UploadItem> UploadItems = new();
 
