@@ -236,6 +236,23 @@ public partial class MainWindow : Window
         FtpConnectButton.Content = "Disconnect";
         RemoteProtocolText.Text = protocol == RemoteProtocol.Sftp ? "SFTP" : "FTP";
 
+        if (client.IsSecure)
+        {
+            SecurityIndicatorText.Text = "\U0001F512"; // lock emoji
+            SecurityIndicatorText.Foreground = Brushes.DarkGreen;
+            SecurityIndicatorText.ToolTip = protocol == RemoteProtocol.Sftp
+                ? "Connection is encrypted (SFTP/SSH)."
+                : "Connection is encrypted (FTPS) - a certificate was offered and used.";
+        }
+        else
+        {
+            SecurityIndicatorText.Text = "⚠ UNENCRYPTED";
+            SecurityIndicatorText.Foreground = Brushes.Red;
+            SecurityIndicatorText.ToolTip = "No certificate was offered by this server - " +
+                "this connection (including the password just sent) is in the open, not encrypted.";
+        }
+        SecurityIndicatorText.Visibility = Visibility.Visible;
+
         TagsPanelRoot.Visibility = Visibility.Collapsed;
         TagsButtonRow.Visibility = Visibility.Collapsed;
         RemoteBrowserPanelRoot.Visibility = Visibility.Visible;
@@ -366,6 +383,7 @@ public partial class MainWindow : Window
         _remoteClient = null;
         RemoteEntries.Clear();
         RemoteListBox.ItemsSource = null;
+        SecurityIndicatorText.Visibility = Visibility.Collapsed;
 
         ConnectionStatusLight.Fill = Brushes.Red;
         ConnectionStatusLight.ToolTip = "Not connected";

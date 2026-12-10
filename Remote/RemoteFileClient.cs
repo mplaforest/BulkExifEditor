@@ -19,6 +19,14 @@ public record RemoteEntry(string Name, bool IsDirectory, long Size, DateTime Mod
 public interface IRemoteFileClient : IDisposable
 {
     Task ConnectAsync(string host, int port, string username, string password);
+
+    // True once connected if the connection actually ended up encrypted - for FTP, FTPS
+    // negotiated via AutoConnect() (reflects FluentFTP's own IsEncrypted, checked AFTER
+    // connecting - AutoConnect decides this itself, there's nothing to request here).
+    // Always true for SFTP (SSH is inherently encrypted, there's no "plain SFTP" to fall
+    // back to). Meaningless before ConnectAsync succeeds.
+    bool IsSecure { get; }
+
     Task<List<RemoteEntry>> ListDirectoryAsync(string path);
 
     // bytesProgress, if given, reports CUMULATIVE bytes transferred for this one file
@@ -58,6 +66,8 @@ public sealed class FtpRemoteClient : IRemoteFileClient
     private int _port;
     private string _username = "";
     private string _password = "";
+
+    public bool IsSecure => _client?.IsEncrypted ?? false;
 
     public async Task ConnectAsync(string host, int port, string username, string password)
     {
@@ -140,6 +150,8 @@ public sealed class SftpRemoteClient : IRemoteFileClient
     private int _port;
     private string _username = "";
     private string _password = "";
+
+    public bool IsSecure => true;
 
     // SSH.NET's SftpClient API is synchronous - every call here runs on a background
     // thread via Task.Run so the UI thread is never blocked, same effect as FluentFTP's
