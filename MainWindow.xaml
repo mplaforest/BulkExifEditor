@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.13" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.14" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -21,15 +21,17 @@
         <!-- Menu bar - darker than the rest of the UI so it reads as its own strip of
              chrome, same convention as Mark1Ftp's menu bar. Replaces the old toolbar
              buttons entirely (Add Files/Add Folder/FTP/SFTP... all moved in here). -->
-        <Menu x:Name="MainMenuBar" Grid.Row="0" Margin="0,0,0,8" Background="#FFB0B0B0" BorderBrush="#FF888888" BorderThickness="0,0,0,1">
+        <Menu x:Name="MainMenuBar" Grid.Row="0" Margin="0,0,0,8" Background="#FFD8D8D8" BorderBrush="#FFAAAAAA" BorderThickness="0,0,0,1">
             <MenuItem Header="Files">
                 <MenuItem x:Name="AddFilesButton" Header="Add Files..." Click="AddFiles_Click"/>
                 <MenuItem x:Name="AddFolderButton" Header="Add Folders..." Click="AddFolder_Click"/>
                 <Separator/>
-                <!-- Servers and Book Marks both open the same saved-logins window - an
-                     alias assigned there IS the "book mark", not a separate feature. -->
+                <!-- Servers edits one saved login's connection details at a time (host/port/
+                     username/password); Book Marks lists all of them with an alias+delete
+                     per row - same split Mark1Ftp uses between its ConfigureDialog and
+                     BookMarksDialog. -->
                 <MenuItem Header="Servers" Click="ServersMenuItem_Click"/>
-                <MenuItem Header="Book Marks" Click="ServersMenuItem_Click"/>
+                <MenuItem Header="Book Marks" Click="BookMarksMenuItem_Click"/>
             </MenuItem>
             <MenuItem Header="Transfer">
                 <MenuItem Header="Transfer Type">

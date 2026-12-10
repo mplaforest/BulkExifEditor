@@ -107,6 +107,12 @@ public partial class MainWindow : Window
         if (window.ShowDialog() == true) PopulateSavedLoginsComboBox();
     }
 
+    private void BookMarksMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new BookMarksWindow { Owner = this };
+        if (window.ShowDialog() == true) PopulateSavedLoginsComboBox();
+    }
+
     private void LogsMenuItem_Click(object sender, RoutedEventArgs e)
     {
         new LogsWindow { Owner = this }.ShowDialog();
