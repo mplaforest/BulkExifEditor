@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.21" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.22" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -748,12 +748,15 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <StackPanel Width="220" Margin="0,0,16,8">
+                                            <StackPanel Width="260" Margin="0,0,16,8">
                                                 <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
                                                           HorizontalAlignment="Center" Margin="0,0,0,4"/>
                                                 <Image Source="{Binding Thumbnail}" Width="200" Stretch="Uniform"/>
-                                                <TextBlock Text="{Binding FileName}" TextWrapping="Wrap"
-                                                           TextAlignment="Center" Margin="0,4,0,0"/>
+                                                <!-- Full path, not just the filename - the whole point of this
+                                                     row is picking which COPY to delete, and the folder it's in
+                                                     is usually the only thing that distinguishes them. -->
+                                                <TextBlock Text="{Binding FilePath}" FontSize="11" TextWrapping="Wrap"
+                                                           TextAlignment="Center" Margin="0,4,0,0" ToolTip="{Binding FilePath}"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
