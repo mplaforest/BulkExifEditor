@@ -499,7 +499,13 @@ public partial class MainWindow : Window
     private void RemoteListBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (FindAncestor<ListViewItem>(e.OriginalSource as DependencyObject) is { } row)
-            row.IsSelected = true;
+        {
+            // Right-clicking a row that's already part of a multi-selection keeps the whole
+            // selection (so Delete acts on everything highlighted, not just the one row
+            // under the cursor) - only collapses to just this row when it wasn't already
+            // selected, same convention Explorer uses.
+            if (!row.IsSelected) row.IsSelected = true;
+        }
     }
 
     private async void RemoteCreateFolder_Click(object sender, RoutedEventArgs e)
@@ -546,22 +552,36 @@ public partial class MainWindow : Window
 
     private async void RemoteDelete_Click(object sender, RoutedEventArgs e)
     {
-        if (_remoteClient == null || RemoteListBox.SelectedItem is not RemoteEntryItem item || item.Name == "..") return;
+        if (_remoteClient == null) return;
 
-        string kind = item.IsDirectory ? "folder" : "file";
-        var confirm = MessageBox.Show(this, $"Delete {kind} \"{item.Name}\"?", "Delete", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        // Acts on every highlighted row, not just RemoteListBox.SelectedItem (which only
+        // ever reflects the LAST one) - ".." (the up-navigation row) is never a real
+        // deletable entry even if somehow selected.
+        var items = RemoteListBox.SelectedItems.Cast<RemoteEntryItem>().Where(i => i.Name != "..").ToList();
+        if (items.Count == 0) return;
+
+        string message = items.Count == 1
+            ? $"Delete {(items[0].IsDirectory ? "folder" : "file")} \"{items[0].Name}\"?"
+            : $"Delete these {items.Count} selected items?\n\n" + string.Join("\n", items.Select(i => i.Name));
+        var confirm = MessageBox.Show(this, message, "Delete", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.Yes) return;
 
-        string path = CombineRemotePath(_remotePath, item.Name);
-        try
+        var errors = new List<string>();
+        foreach (var item in items)
         {
-            await _remoteClient.DeleteAsync(path, item.IsDirectory);
+            string path = CombineRemotePath(_remotePath, item.Name);
+            try
+            {
+                await _remoteClient.DeleteAsync(path, item.IsDirectory);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{item.Name}: {ex.Message}");
+            }
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Could not delete \"{item.Name}\": {ex.Message}", "Delete", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
-        }
+
+        if (errors.Count > 0)
+            MessageBox.Show(this, "Some items could not be deleted:\n" + string.Join("\n", errors), "Delete", MessageBoxButton.OK, MessageBoxImage.Error);
 
         await RequestRemoteRefreshAsync();
     }
