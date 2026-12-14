@@ -5,11 +5,17 @@ using ExifLibrary;
 namespace ExifBatchEditor.Models;
 
 // Scans a directory for photos that appear to be the same picture, using more than just
-// the filename: file size and OS creation time are the hard requirements (both must match
-// exactly), EXIF DateTimeOriginal/pixel dimensions/Make/Model/GPS corroborate a match when
-// present on both files but never block one when absent on either side - real-world EXIF
-// content varies in what's actually present, so treating a missing field as a mismatch
-// would throw away real duplicates.
+// the filename: file size is a hard requirement, and a timestamp match is required too -
+// preferring EXIF DateTimeOriginal when present (it travels with the file's actual bytes
+// and survives copies/moves), falling back to the OS creation time only when neither side
+// has a usable EXIF timestamp. Filesystem creation time is deliberately NOT trusted as a
+// hard requirement on its own - Windows commonly resets it to "now" on an ordinary copy or
+// move while leaving the embedded EXIF untouched, so two real copies of the same photo can
+// easily end up with wildly different creation times despite being identical. Pixel
+// dimensions/Make/Model/GPS further corroborate a match when present on both files but
+// never block one when absent on either side - real-world EXIF content varies in what's
+// actually present, so treating a missing field as a mismatch would throw away real
+// duplicates.
 public static class DuplicateFinder
 {
     private sealed class Candidate
@@ -127,18 +133,18 @@ public static class DuplicateFinder
         catch { return null; }
     }
 
-    // Groups by the two hard-required fields first (cheap, highly discriminating since
-    // exact file-size matches are already uncommon among unrelated photos), then within
-    // each bucket only merges files whose remaining EXIF fields don't actively disagree -
-    // union-find rather than a flat bucket-is-a-group assumption, since match isn't
-    // guaranteed transitive once missing fields are involved (A might match B via fields
-    // missing on both, while B matches C on a different set - without this, a bucket could
-    // wrongly merge two genuinely different same-size-same-second files).
+    // Groups by file size first (cheap, highly discriminating on its own since exact
+    // byte-size matches are already uncommon among unrelated photos), then within each
+    // bucket only merges files whose remaining fields don't actively disagree - union-find
+    // rather than a flat bucket-is-a-group assumption, since match isn't guaranteed
+    // transitive once missing fields are involved (A might match B via fields missing on
+    // both, while B matches C on a different set - without this, a bucket could wrongly
+    // merge two genuinely different same-size files).
     private static List<List<Candidate>> GroupCandidates(List<Candidate> candidates)
     {
         var result = new List<List<Candidate>>();
 
-        foreach (var bucket in candidates.GroupBy(c => (c.FileSize, c.CreationTime)))
+        foreach (var bucket in candidates.GroupBy(c => c.FileSize))
         {
             var items = bucket.ToList();
             if (items.Count < 2) continue;
@@ -163,10 +169,12 @@ public static class DuplicateFinder
     }
 
     // A field present on BOTH sides that disagrees vetoes the match; missing on either
-    // side is simply skipped, never counted against it.
+    // side is simply skipped, never counted against it. The one exception is timestamps
+    // (see TimestampsAgree) - that check is never skipped, since file size alone isn't
+    // quite enough confirmation on its own.
     private static bool IsCorroborated(Candidate a, Candidate b)
     {
-        if (Disagrees(a.DateTimeOriginal, b.DateTimeOriginal)) return false;
+        if (!TimestampsAgree(a, b)) return false;
         if (Disagrees(a.PixelWidth, b.PixelWidth)) return false;
         if (Disagrees(a.PixelHeight, b.PixelHeight)) return false;
         if (a.Make != null && b.Make != null && !string.Equals(a.Make, b.Make, StringComparison.OrdinalIgnoreCase)) return false;
@@ -178,4 +186,20 @@ public static class DuplicateFinder
 
     private static bool Disagrees<T>(T? a, T? b) where T : struct, IEquatable<T> =>
         a.HasValue && b.HasValue && !a.Value.Equals(b.Value);
+
+    // EXIF DateTimeOriginal travels with the file's actual bytes, so when it's present on
+    // both sides it's the decisive, reliable signal - including overriding a filesystem
+    // creation-time mismatch, which it commonly disagrees with for entirely innocent
+    // reasons (Windows resets a file's creation time to "now" on copy/move in the common
+    // case, while LEAVING the embedded EXIF untouched - confirmed against a real user
+    // report where two copies of the same photo, proven identical by matching EXIF
+    // DateTimeOriginal, had creation timestamps three years apart). Only falls back to
+    // filesystem creation time when there's no usable EXIF timestamp on either side to
+    // compare instead - some signal is still better than file size alone.
+    private static bool TimestampsAgree(Candidate a, Candidate b)
+    {
+        if (a.DateTimeOriginal.HasValue && b.DateTimeOriginal.HasValue)
+            return a.DateTimeOriginal.Value == b.DateTimeOriginal.Value;
+        return a.CreationTime == b.CreationTime;
+    }
 }
