@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.20" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.21" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -26,7 +26,15 @@
                 <MenuItem x:Name="AddFilesButton" Header="Add Files..." Click="AddFiles_Click"/>
                 <MenuItem x:Name="AddFolderButton" Header="Add Folders..." Click="AddFolder_Click"/>
                 <Separator/>
-                <MenuItem Header="Find Duplicates..." Click="FindDuplicatesMenuItem_Click"/>
+                <MenuItem Header="Find Duplicates">
+                    <!-- Quick Search is the fast, metadata-based scan (file size + EXIF-
+                         preferred timestamp + dimensions/Make/Model/GPS corroboration);
+                         Block Search reads every byte of every file and groups by exact
+                         content hash instead - slower but definitive. Both prompt for
+                         their own folder and populate the same results panel below. -->
+                    <MenuItem Header="Quick Search..." Click="QuickSearchMenuItem_Click"/>
+                    <MenuItem Header="Block Search..." Click="BlockSearchMenuItem_Click"/>
+                </MenuItem>
                 <Separator/>
                 <!-- Servers edits one saved login's connection details at a time (host/port/
                      username/password); Book Marks lists all of them with an alias+delete
@@ -722,13 +730,6 @@
                 <Button DockPanel.Dock="Right" Content="Close" Padding="10,4" Click="CloseDuplicateFinder_Click"/>
                 <Button DockPanel.Dock="Right" Content="Delete Selected" Margin="0,0,8,0" Padding="10,4"
                         Background="LightCoral" Click="DeleteSelectedDuplicates_Click"/>
-                <!-- Opt-in second pass over whatever's currently shown - reads every byte of
-                     every candidate file to confirm (or disprove) the faster metadata-based
-                     match above, rather than replacing it (hashing full file content is much
-                     slower, especially over a network/USB drive, so it stays a deliberate
-                     extra step rather than the default). -->
-                <Button x:Name="BlockLevelScanButton" DockPanel.Dock="Right" Content="Block-Level Scan" Margin="0,0,8,0" Padding="10,4"
-                        Click="BlockLevelScanButton_Click"/>
                 <TextBlock x:Name="DuplicateFinderHeaderText" VerticalAlignment="Center" FontWeight="Bold" TextWrapping="Wrap"/>
             </DockPanel>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">

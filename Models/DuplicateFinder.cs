@@ -43,20 +43,8 @@ public static class DuplicateFinder
         string rootDirectory, bool recursive, IProgress<(int Done, int Total)>? progress = null)
     {
         var errors = new List<string>();
-        List<string> paths;
-        try
-        {
-            paths = Directory.EnumerateFiles(rootDirectory, "*.*",
-                    recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
-                .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
-                            f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-        }
-        catch (Exception ex)
-        {
-            errors.Add($"Could not list files in \"{rootDirectory}\": {ex.Message}");
-            return (new List<List<FileEntry>>(), errors);
-        }
+        var paths = ListJpegFiles(rootDirectory, recursive, errors);
+        if (paths == null) return (new List<List<FileEntry>>(), errors);
 
         var candidates = new List<Candidate>();
         int done = 0;
@@ -80,12 +68,60 @@ public static class DuplicateFinder
         return (groups, errors);
     }
 
-    // Full byte-for-byte content hash - the Block-Level Scan button uses this to verify
-    // candidates the faster metadata-based scan above already grouped, not as a
-    // replacement for it (reading every byte of every candidate file is far slower,
-    // especially over a network/USB drive, so it stays an opt-in extra step). Run via
-    // Task.Run by the caller, same convention as everything else that does real file I/O
-    // in this class.
+    // The Block-Level Scan button's full re-scan - independent of FindDuplicateGroups
+    // above (which stays exactly as it was), every .jpg/.jpeg under rootDirectory gets
+    // hashed and grouped by EXACT byte-for-byte content match, no metadata involved at
+    // all. Slower than the metadata scan (reads every byte of every file instead of just
+    // the EXIF header + a thumbnail decode) but definitive - the real ground truth the
+    // metadata scan is only ever approximating.
+    public static (List<List<FileEntry>> Groups, List<string> Errors) FindDuplicateGroupsByHash(
+        string rootDirectory, bool recursive, IProgress<(int Done, int Total)>? progress = null)
+    {
+        var errors = new List<string>();
+        var paths = ListJpegFiles(rootDirectory, recursive, errors);
+        if (paths == null) return (new List<List<FileEntry>>(), errors);
+
+        var byHash = new Dictionary<string, List<FileEntry>>();
+        int done = 0;
+        foreach (var path in paths)
+        {
+            try
+            {
+                string hash = ComputeFileHash(path);
+                if (!byHash.TryGetValue(hash, out var list)) byHash[hash] = list = new List<FileEntry>();
+                list.Add(new FileEntry(path));
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{Path.GetFileName(path)}: {ex.Message}");
+            }
+            done++;
+            progress?.Report((done, paths.Count));
+        }
+
+        var groups = byHash.Values.Where(g => g.Count >= 2).ToList();
+        return (groups, errors);
+    }
+
+    private static List<string>? ListJpegFiles(string rootDirectory, bool recursive, List<string> errors)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(rootDirectory, "*.*",
+                    recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
+                .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                            f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"Could not list files in \"{rootDirectory}\": {ex.Message}");
+            return null;
+        }
+    }
+
+    // Full byte-for-byte content hash. Run via Task.Run by the caller, same convention as
+    // everything else that does real file I/O in this class.
     public static string ComputeFileHash(string path)
     {
         using var sha256 = SHA256.Create();

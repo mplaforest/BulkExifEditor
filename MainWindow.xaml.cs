@@ -1150,12 +1150,24 @@ public partial class MainWindow : Window
 
     private readonly ObservableCollection<DuplicateGroupViewModel> DuplicateGroups = new();
 
-    private async void FindDuplicatesMenuItem_Click(object sender, RoutedEventArgs e)
+    // Quick Search is the fast, metadata-based scan (file size + EXIF-preferred timestamp
+    // + dimensions/Make/Model/GPS corroboration - see DuplicateFinder.FindDuplicateGroups);
+    // Block Search reads every byte of every file and groups by exact content hash instead
+    // (DuplicateFinder.FindDuplicateGroupsByHash) - slower but definitive. Both prompt for
+    // their own folder and share the same picker/progress/results-population flow below,
+    // only the actual scan function differs.
+    private async void QuickSearchMenuItem_Click(object sender, RoutedEventArgs e) =>
+        await RunDuplicateScanAsync("Select folder to scan for duplicate photos (Quick Search)",
+            (dir, progress) => Task.Run(() => DuplicateFinder.FindDuplicateGroups(dir, recursive: true, progress)));
+
+    private async void BlockSearchMenuItem_Click(object sender, RoutedEventArgs e) =>
+        await RunDuplicateScanAsync("Select folder to scan for duplicate photos (Block Search)",
+            (dir, progress) => Task.Run(() => DuplicateFinder.FindDuplicateGroupsByHash(dir, recursive: true, progress)));
+
+    private async Task RunDuplicateScanAsync(string dialogTitle,
+        Func<string, IProgress<(int Done, int Total)>, Task<(List<List<FileEntry>> Groups, List<string> Errors)>> scan)
     {
-        var dlg = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = "Select folder to scan for duplicate photos",
-        };
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = dialogTitle };
 
         bool? shown;
         try
@@ -1186,8 +1198,7 @@ public partial class MainWindow : Window
                 LoadingProgressBar.Value = p.Done;
                 LoadingStatusText.Text = $"Scanning {p.Done} of {p.Total}: looking for duplicates...";
             });
-            (groups, errors) = await Task.Run(() =>
-                DuplicateFinder.FindDuplicateGroups(dlg.FolderName, recursive: true, progress));
+            (groups, errors) = await scan(dlg.FolderName, progress);
         }
         finally
         {
@@ -1225,98 +1236,6 @@ public partial class MainWindow : Window
     {
         DuplicateFinderPanelRoot.Visibility = Visibility.Collapsed;
         MainContentPanelRoot.Visibility = Visibility.Visible;
-    }
-
-    // Opt-in second pass over whatever Find Duplicates already found - reads every byte of
-    // every candidate file to confirm (or disprove) the faster metadata-based match, same
-    // "keep the existing feature, add this as an extra step" design the user asked for
-    // rather than replacing the metadata scan outright.
-    private async void BlockLevelScanButton_Click(object sender, RoutedEventArgs e)
-    {
-        var allItems = DuplicateGroups.SelectMany(g => g.Files).ToList();
-        if (allItems.Count == 0)
-        {
-            MessageBox.Show(this, "Run Find Duplicates first - there are no groups to verify.",
-                "Block-Level Scan", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        BlockLevelScanButton.IsEnabled = false;
-        LoadingPanel.Visibility = Visibility.Visible;
-        LoadingProgressBar.Value = 0;
-        LoadingProgressBar.Maximum = allItems.Count;
-
-        var hashes = new Dictionary<DuplicateFileItem, string>();
-        var errors = new List<string>();
-        try
-        {
-            int done = 0;
-            foreach (var item in allItems)
-            {
-                LoadingStatusText.Text = $"Block-level scan: {done + 1} of {allItems.Count}: {item.FileName}";
-                try
-                {
-                    hashes[item] = await Task.Run(() => DuplicateFinder.ComputeFileHash(item.FilePath));
-                }
-                catch (Exception ex)
-                {
-                    errors.Add($"{item.FileName}: {ex.Message}");
-                }
-                done++;
-                LoadingProgressBar.Value = done;
-            }
-        }
-        finally
-        {
-            LoadingPanel.Visibility = Visibility.Collapsed;
-            BlockLevelScanButton.IsEnabled = true;
-        }
-
-        // Re-partition each existing group by actual content hash - members that no
-        // longer agree byte-for-byte split off into their own (still 2+) groups, or get
-        // dropped entirely if that leaves them with no match anywhere. A file that failed
-        // to hash is left with whichever sub-group ends up biggest (unverified, not
-        // disproven) rather than being dropped outright.
-        int removedCount = 0, splitCount = 0;
-        var replacements = new List<(DuplicateGroupViewModel Old, List<DuplicateGroupViewModel> New)>();
-
-        foreach (var group in DuplicateGroups.ToList())
-        {
-            var hashed = group.Files.Where(f => hashes.ContainsKey(f)).ToList();
-            var unhashed = group.Files.Where(f => !hashes.ContainsKey(f)).ToList();
-            var subGroups = hashed.GroupBy(f => hashes[f]).Select(g => g.ToList()).ToList();
-
-            if (subGroups.Count <= 1) continue; // every hashed file agrees - group stands as-is
-
-            splitCount++;
-            var largest = subGroups.OrderByDescending(g => g.Count).First();
-            var newGroupsForThis = new List<DuplicateGroupViewModel>();
-            foreach (var sub in subGroups)
-            {
-                var members = sub == largest ? sub.Concat(unhashed).ToList() : sub;
-                if (members.Count >= 2) newGroupsForThis.Add(new DuplicateGroupViewModel(members));
-                else removedCount += members.Count;
-            }
-            replacements.Add((group, newGroupsForThis));
-        }
-
-        foreach (var (oldGroup, newGroups) in replacements)
-        {
-            int index = DuplicateGroups.IndexOf(oldGroup);
-            DuplicateGroups.RemoveAt(index);
-            for (int i = 0; i < newGroups.Count; i++) DuplicateGroups.Insert(index + i, newGroups[i]);
-        }
-
-        UpdateDuplicateFinderHeader();
-
-        string summary = splitCount == 0
-            ? $"Block-level scan complete - all {DuplicateGroups.Count} group(s) confirmed byte-for-byte identical."
-            : $"Block-level scan complete. {splitCount} group(s) were not fully byte-identical" +
-              (removedCount > 0 ? $"; {removedCount} file(s) no longer have a byte-for-byte match and were removed from the results." : ".");
-        if (errors.Count > 0) summary += "\n\nSome files could not be hashed:\n" + string.Join("\n", errors);
-
-        MessageBox.Show(this, summary, "Block-Level Scan", MessageBoxButton.OK,
-            errors.Count > 0 || splitCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
     }
 
     private void DeleteSelectedDuplicates_Click(object sender, RoutedEventArgs e)
