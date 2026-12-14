@@ -1,5 +1,6 @@
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using ExifLibrary;
 
 namespace ExifBatchEditor.Models;
@@ -77,6 +78,19 @@ public static class DuplicateFinder
             .Select(g => g.Select(c => c.Entry).ToList())
             .ToList();
         return (groups, errors);
+    }
+
+    // Full byte-for-byte content hash - the Block-Level Scan button uses this to verify
+    // candidates the faster metadata-based scan above already grouped, not as a
+    // replacement for it (reading every byte of every candidate file is far slower,
+    // especially over a network/USB drive, so it stays an opt-in extra step). Run via
+    // Task.Run by the caller, same convention as everything else that does real file I/O
+    // in this class.
+    public static string ComputeFileHash(string path)
+    {
+        using var sha256 = SHA256.Create();
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(sha256.ComputeHash(stream));
     }
 
     private static Candidate BuildCandidate(FileEntry entry)
