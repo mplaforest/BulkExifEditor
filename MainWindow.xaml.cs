@@ -38,6 +38,7 @@ public partial class MainWindow : Window
 
         FileListBox.ItemsSource = Files;
         TagGrid.ItemsSource = CurrentTags;
+        DuplicateGroupsItemsControl.ItemsSource = DuplicateGroups;
         PopulateSavedLoginsComboBox();
         InitializeTransferMenuCheckedState();
         Files.CollectionChanged += (_, _) => RecomputeLocalPathBreadcrumb();
@@ -896,7 +897,7 @@ public partial class MainWindow : Window
     // Reads both GPSLatitude and GPSLongitude together (applying each one's Ref sign)
     // so the map can plot a single point per file - FormatGpsDecimal (used by the tag
     // grid) only ever handles one of the two tags at a time.
-    private static bool TryGetGpsPoint(FileEntry entry, out double lat, out double lon)
+    internal static bool TryGetGpsPoint(FileEntry entry, out double lat, out double lon)
     {
         lat = lon = 0;
         var props = entry.Image.Properties;
@@ -1140,6 +1141,135 @@ public partial class MainWindow : Window
         }
 
         await LoadFilesAsync(files);
+    }
+
+    // --- Find Duplicates ---
+    // DuplicateFinderPanelRoot replaces MainContentPanelRoot entirely while shown (see the
+    // XAML comment above DuplicateFinderPanelRoot) - this is a deliberate excursion into a
+    // results view, not something toggled back and forth like the Exif/FTP tabs.
+
+    private readonly ObservableCollection<DuplicateGroupViewModel> DuplicateGroups = new();
+
+    private async void FindDuplicatesMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Select folder to scan for duplicate photos",
+        };
+
+        bool? shown;
+        try
+        {
+            shown = dlg.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not open the folder browser: {ex.Message}",
+                "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        if (shown != true) return;
+
+        AddFilesButton.IsEnabled = false;
+        AddFolderButton.IsEnabled = false;
+        LoadingPanel.Visibility = Visibility.Visible;
+        LoadingStatusText.Text = "Scanning for duplicate files...";
+        LoadingProgressBar.Value = 0;
+
+        List<List<FileEntry>> groups;
+        List<string> errors;
+        try
+        {
+            var progress = new Progress<(int Done, int Total)>(p =>
+            {
+                LoadingProgressBar.Maximum = Math.Max(1, p.Total);
+                LoadingProgressBar.Value = p.Done;
+                LoadingStatusText.Text = $"Scanning {p.Done} of {p.Total}: looking for duplicates...";
+            });
+            (groups, errors) = await Task.Run(() =>
+                DuplicateFinder.FindDuplicateGroups(dlg.FolderName, recursive: true, progress));
+        }
+        finally
+        {
+            LoadingPanel.Visibility = Visibility.Collapsed;
+            AddFilesButton.IsEnabled = true;
+            AddFolderButton.IsEnabled = true;
+        }
+
+        DuplicateGroups.Clear();
+        foreach (var group in groups)
+            DuplicateGroups.Add(new DuplicateGroupViewModel(group.Select(f => new DuplicateFileItem(f))));
+
+        UpdateDuplicateFinderHeader(dlg.FolderName);
+
+        if (errors.Count > 0)
+            MessageBox.Show(this, "Some files could not be scanned:\n" + string.Join("\n", errors),
+                "Find Duplicates", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+        MainContentPanelRoot.Visibility = Visibility.Collapsed;
+        DuplicateFinderPanelRoot.Visibility = Visibility.Visible;
+    }
+
+    private string _duplicateScanDirectory = "";
+
+    private void UpdateDuplicateFinderHeader(string? scannedDirectory = null)
+    {
+        if (scannedDirectory != null) _duplicateScanDirectory = scannedDirectory;
+        int fileCount = DuplicateGroups.Sum(g => g.Files.Count);
+        DuplicateFinderHeaderText.Text = DuplicateGroups.Count == 0
+            ? $"No duplicates found in {_duplicateScanDirectory}."
+            : $"Found {DuplicateGroups.Count} duplicate group(s), {fileCount} file(s) total, in {_duplicateScanDirectory}.";
+    }
+
+    private void CloseDuplicateFinder_Click(object sender, RoutedEventArgs e)
+    {
+        DuplicateFinderPanelRoot.Visibility = Visibility.Collapsed;
+        MainContentPanelRoot.Visibility = Visibility.Visible;
+    }
+
+    private void DeleteSelectedDuplicates_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = DuplicateGroups.SelectMany(g => g.Files).Where(f => f.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show(this, "No files are selected.", "Delete Duplicates", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var confirm = MessageBox.Show(this,
+            $"Move {selected.Count} selected file(s) to the Recycle Bin?",
+            "Delete Duplicates", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        var errors = new List<string>();
+        foreach (var item in selected)
+        {
+            try
+            {
+                // Recycle Bin, not a permanent delete - same convention as DeletePhoto_Click.
+                VbFileIO.FileSystem.DeleteFile(item.FilePath, VbFileIO.UIOption.OnlyErrorDialogs, VbFileIO.RecycleOption.SendToRecycleBin);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{item.FileName}: {ex.Message}");
+                continue;
+            }
+
+            // A group that drops below 2 members is no longer a "duplicate group" to
+            // review - remove it entirely rather than leaving a lone leftover row.
+            foreach (var group in DuplicateGroups.ToList())
+            {
+                if (!group.Files.Remove(item)) continue;
+                if (group.Files.Count < 2) DuplicateGroups.Remove(group);
+                break;
+            }
+        }
+
+        UpdateDuplicateFinderHeader();
+
+        if (errors.Count > 0)
+            MessageBox.Show(this, "Some files could not be deleted:\n" + string.Join("\n", errors),
+                "Delete Duplicates", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
     private void PreviewImage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

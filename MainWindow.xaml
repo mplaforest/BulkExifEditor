@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.17" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.18" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -25,6 +25,8 @@
             <MenuItem Header="Files">
                 <MenuItem x:Name="AddFilesButton" Header="Add Files..." Click="AddFiles_Click"/>
                 <MenuItem x:Name="AddFolderButton" Header="Add Folders..." Click="AddFolder_Click"/>
+                <Separator/>
+                <MenuItem Header="Find Duplicates..." Click="FindDuplicatesMenuItem_Click"/>
                 <Separator/>
                 <!-- Servers edits one saved login's connection details at a time (host/port/
                      username/password); Book Marks lists all of them with an alias+delete
@@ -65,7 +67,7 @@
              below it, preview + edit + map below that. File list and Preview share column 0
              (and its splitters), so they always line up and resize together regardless of
              how the user drags either splitter. -->
-        <Grid Grid.Row="2">
+        <Grid x:Name="MainContentPanelRoot" Grid.Row="2">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -704,6 +706,55 @@
                     <wv2:WebView2 x:Name="MapView"/>
                 </DockPanel>
             </Grid>
+        </Grid>
+
+        <!-- Find Duplicates results - replaces MainContentPanelRoot entirely while shown
+             (Files>Find Duplicates... / Close toggle Visibility between the two, see
+             FindDuplicatesMenuItem_Click/CloseDuplicateFinder_Click) rather than living in
+             a tab, since scanning for duplicates is a deliberate one-off excursion rather
+             than something to flip back and forth to like the Exif/FTP tabs. -->
+        <Grid x:Name="DuplicateFinderPanelRoot" Grid.Row="2" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                <Button DockPanel.Dock="Right" Content="Close" Padding="10,4" Click="CloseDuplicateFinder_Click"/>
+                <Button DockPanel.Dock="Right" Content="Delete Selected" Margin="0,0,8,0" Padding="10,4"
+                        Background="LightCoral" Click="DeleteSelectedDuplicates_Click"/>
+                <TextBlock x:Name="DuplicateFinderHeaderText" VerticalAlignment="Center" FontWeight="Bold" TextWrapping="Wrap"/>
+            </DockPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <!-- One row per duplicate group (Border just for a visual separator between
+                     groups), each row its own WrapPanel of files so a group with many
+                     duplicates wraps instead of running off-screen. -->
+                <ItemsControl x:Name="DuplicateGroupsItemsControl">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="LightGray" BorderThickness="0,0,0,1" Padding="0,10" Margin="0,0,0,6">
+                                <ItemsControl ItemsSource="{Binding Files}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Width="220" Margin="0,0,16,8">
+                                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                          HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                                <Image Source="{Binding Thumbnail}" Width="200" Stretch="Uniform"/>
+                                                <TextBlock Text="{Binding FileName}" TextWrapping="Wrap"
+                                                           TextAlignment="Center" Margin="0,4,0,0"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
         </Grid>
 
         <!-- Status bar -->
