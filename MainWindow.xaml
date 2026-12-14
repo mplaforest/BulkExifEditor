@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.16" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.17" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -260,8 +260,14 @@
 
             <GridSplitter Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
-            <!-- Right side: tag grid + bulk panel -->
+            <!-- Right side: tag grid + bulk panel, and the remote FTP/SFTP browser, as two
+                 tabs the user switches between freely - connecting no longer forces the Exif
+                 editor out of view, and vice versa (see FtpConnect_Click/RemoteDisconnect_Click,
+                 which just flip SelectedItem rather than toggling Visibility on each panel). -->
             <Grid Grid.Row="1" Grid.Column="2" Margin="6,0,0,0">
+            <TabControl x:Name="RightPanelTabControl">
+            <TabItem x:Name="ExifTabItem" Header="Exif Tags">
+            <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -269,8 +275,7 @@
 
                 <!-- Raw tag editor - shows the first selected file's tags as an editable
                      template. With multiple files selected, committing an edit here applies
-                     and saves it to every selected file. Replaced entirely by
-                     RemoteBrowserPanelRoot below while an FTP/SFTP connection is active. -->
+                     and saves it to every selected file. -->
                 <DockPanel x:Name="TagsPanelRoot" Grid.Row="0">
                     <TextBlock DockPanel.Dock="Top" Margin="0,0,0,4" FontWeight="Bold" TextWrapping="Wrap"
                                Text="Tags (click Value to edit - with multiple files selected, edits apply to all of them)"/>
@@ -342,11 +347,12 @@
                     <Button Content="Remove Selected Tag(s)" Padding="8,4" Margin="0,4,6,0" Click="RemoveTag_Click"/>
                     <Button Content="Fix Software Field" Padding="8,4" Margin="0,4,0,0" Click="FixSoftwareField_Click"/>
                 </WrapPanel>
-
-                <!-- Remote FTP/SFTP file browser - shown in place of the Tags editor above
-                     while connected. Drag files from the file list onto RemoteListBox to
-                     upload them to the currently browsed remote directory. -->
-                <Grid x:Name="RemoteBrowserPanelRoot" Grid.Row="0" Visibility="Collapsed">
+            </Grid>
+            </TabItem>
+            <TabItem x:Name="FtpTabItem" Header="FTP">
+                <!-- Remote FTP/SFTP file browser. Drag files from the file list onto
+                     RemoteListBox to upload them to the currently browsed remote directory. -->
+                <Grid x:Name="RemoteBrowserPanelRoot">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="4*"/>
                         <RowDefinition Height="1*" MinHeight="70"/>
@@ -358,10 +364,10 @@
                         </TextBlock>
                         <!-- Refresh is F5 (see Window_PreviewKeyDown) rather than a button;
                              Disconnect lives only on the login bar's Connect/Disconnect
-                             toggle now, not duplicated here. -->
-                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button Content="&#x2B06;" Padding="8,4" ToolTip="Up" Click="RemoteUp_Click"/>
-                        </StackPanel>
+                             toggle now, not duplicated here. Up was removed - every breadcrumb
+                             segment below (including the root "/") is already a one-click
+                             shortcut to any ancestor directory, making a dedicated Up button
+                             redundant. -->
                         <!-- Clickable breadcrumb - each path segment navigates to that
                              segment's directory when clicked (see
                              UpdateRemotePathBreadcrumb/RemotePathSegment_Click). Populated in
@@ -450,6 +456,8 @@
                         </DockPanel>
                     </Border>
                 </Grid>
+            </TabItem>
+            </TabControl>
             </Grid>
 
             <GridSplitter Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>

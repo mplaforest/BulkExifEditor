@@ -76,15 +76,15 @@ public partial class MainWindow : Window
     }
 
     // --- FTP/SFTP ---
-    // RemoteBrowserPanelRoot replaces TagsPanelRoot/TagsButtonRow entirely while connected
-    // (see FtpConnect_Click/RemoteDisconnect_Click) rather than showing alongside them -
-    // tag editing and remote browsing were never asked to coexist, and swapping the whole
-    // panel keeps the two feature sets from needing to fight over space. The login bar is
-    // hidden until the toolbar's FTP/SFTP button is clicked, stays visible through a
-    // successful connect, and hides again on disconnect (so reconnecting needs the
-    // toolbar button again, same as the very first connect). ConnectionStatusLight is the
-    // at-a-glance connected indicator; the Connect button itself also doubles as
-    // Disconnect once connected.
+    // RemoteBrowserPanelRoot and the Exif Tags editor live in separate tabs of
+    // RightPanelTabControl (see FtpConnect_Click/RemoteDisconnect_Click, which just flip
+    // SelectedItem) rather than one replacing the other via Visibility - the user can
+    // freely switch tabs while connected instead of the FTP panel forcing tag editing out
+    // of view. The login bar is hidden until the toolbar's FTP/SFTP button is clicked,
+    // stays visible through a successful connect, and hides again on disconnect (so
+    // reconnecting needs the toolbar button again, same as the very first connect).
+    // ConnectionStatusLight is the at-a-glance connected indicator; the Connect button
+    // itself also doubles as Disconnect once connected.
 
     private IRemoteFileClient? _remoteClient;
     private RemoteProtocol _remoteProtocol;
@@ -341,9 +341,10 @@ public partial class MainWindow : Window
             Success = true, Message = client.IsSecure ? "Connected (encrypted)." : "Connected (unencrypted).",
         });
 
-        TagsPanelRoot.Visibility = Visibility.Collapsed;
-        TagsButtonRow.Visibility = Visibility.Collapsed;
-        RemoteBrowserPanelRoot.Visibility = Visibility.Visible;
+        // Switches to the FTP tab so the user immediately sees the connection succeed -
+        // the Exif Tags tab stays fully intact underneath, just a click away, rather than
+        // being hidden for the duration of the connection like before.
+        RightPanelTabControl.SelectedItem = FtpTabItem;
         RemoteListBox.ItemsSource = RemoteEntries;
 
         // Navigates straight to this login's Default Path (File>Servers) if one is saved,
@@ -441,12 +442,6 @@ public partial class MainWindow : Window
         await RemoteNavigateAsync(target);
     }
 
-    private async void RemoteUp_Click(object sender, RoutedEventArgs e)
-    {
-        if (_remotePath == "/") return;
-        await RemoteNavigateAsync(RemoteParentPath(_remotePath));
-    }
-
     // Builds the clickable path breadcrumb - each segment (and a leading root "/") is its
     // own Hyperlink that navigates to that segment's cumulative path when clicked, e.g.
     // clicking "website" in "/public_html/website/uploads/pending" navigates to
@@ -486,9 +481,7 @@ public partial class MainWindow : Window
         ConnectionStatusLight.Fill = Brushes.Red;
         ConnectionStatusLight.ToolTip = "Not connected";
         FtpConnectButton.Content = "Connect";
-        RemoteBrowserPanelRoot.Visibility = Visibility.Collapsed;
-        TagsPanelRoot.Visibility = Visibility.Visible;
-        TagsButtonRow.Visibility = Visibility.Visible;
+        RightPanelTabControl.SelectedItem = ExifTabItem;
         FtpLoginPanel.Visibility = Visibility.Collapsed;
         ShowStatus("Disconnected.");
     }
@@ -695,9 +688,19 @@ public partial class MainWindow : Window
         ShowStatus($"Uploaded {uploaded} of {localFiles.Count} file(s) to {_remotePath}" +
             (clients.Count > 1 ? $" using {clients.Count} parallel connections." : "."));
 
-        if (!errors.IsEmpty)
-            MessageBox.Show(this, "Some files could not be uploaded:\n" + string.Join("\n", errors),
-                "Upload errors", MessageBoxButton.OK, MessageBoxImage.Warning);
+        // A popup, not just the status-bar line above - easy to miss a one-line status
+        // message, especially for a transfer that took long enough to walk away from.
+        if (errors.IsEmpty)
+        {
+            MessageBox.Show(this, $"Upload complete: {uploaded} of {localFiles.Count} file(s) uploaded to {_remotePath}.",
+                "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            MessageBox.Show(this, $"Transfer finished: {uploaded} of {localFiles.Count} file(s) uploaded to {_remotePath}.\n\n" +
+                "Some files could not be uploaded:\n" + string.Join("\n", errors),
+                "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     // --- Map ---
@@ -1451,10 +1454,16 @@ public partial class MainWindow : Window
     {
         _dragStartPoint = e.GetPosition(null);
         _deferredSelectionEntry = null;
-        // Don't arm a drag if the click landed on the editable filename TextBox - that
-        // click is for placing a caret/selecting text to rename, not for dragging the
-        // file out. Walk up the visual tree from the click point to check.
-        _dragArmed = FindAncestor<TextBox>(e.OriginalSource as DependencyObject) == null;
+        // Only arm a drag if the click actually landed on a row - not on the editable
+        // filename TextBox (that click is for placing a caret/selecting text to rename),
+        // and not on the ListBox's own scrollbar or any other chrome outside the rows.
+        // Missing the second check used to mean dragging the scrollbar thumb got
+        // reinterpreted as a file drag-out the moment it crossed the drag threshold
+        // below, since PreviewMouseMove had no way to tell a scrollbar drag from a row
+        // drag - DragDrop.DoDragDrop would hijack the gesture and the thumb simply
+        // wouldn't move.
+        _dragArmed = FindAncestor<TextBox>(e.OriginalSource as DependencyObject) == null &&
+            FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject) != null;
         if (!_dragArmed) return;
 
         // WPF's default behavior collapses the selection down to just the clicked item
