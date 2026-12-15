@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.22" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.0.23" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -87,78 +87,6 @@
                 <ColumnDefinition Width="12"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-
-            <!-- FTP/SFTP login bar - hidden until the FTP/SFTP toolbar button is clicked,
-                 stays visible through a successful connect, and hides again on disconnect
-                 (the toolbar button shows it again for a fresh connect) - spans the full
-                 width above both the file list and tags/remote panels. Protocol is inferred from
-                 the port (22 = SFTP, anything else = FTP) rather than a radio button; FTPS
-                 is auto-negotiated by FluentFTP when the server offers a certificate, so
-                 there's no separate encryption toggle either. -->
-            <Border x:Name="FtpLoginPanel" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,0,0,8"
-                    Visibility="Collapsed" Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
-                <StackPanel>
-                    <!-- Everything on one line: status light, Host/Port/Username/Password
-                         (+ eye toggle + Save checkbox), then Quick Connect, then Connect. -->
-                    <Grid Margin="0,0,0,4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="50"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="120"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="130"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="180"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Ellipse x:Name="ConnectionStatusLight" Grid.Column="0" Width="14" Height="14" Fill="Red"
-                                 Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Not connected"/>
-                        <!-- Hidden while disconnected; set by FtpConnect_Click once ConnectAsync
-                             succeeds, from IRemoteFileClient.IsSecure (FtpRemoteClient reports
-                             FluentFTP's own IsEncrypted after AutoConnect; SftpRemoteClient is
-                             unconditionally true - SSH is always encrypted). A lock when secure,
-                             a conspicuous red warning glyph+text when not - "not in the open"
-                             should be impossible to miss, not just technically discoverable. -->
-                        <TextBlock x:Name="SecurityIndicatorText" Grid.Column="1" VerticalAlignment="Center"
-                                   Margin="0,0,10,0" FontWeight="Bold" Visibility="Collapsed"/>
-                        <TextBlock Grid.Column="2" Text="Host:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="FtpHostBox" Grid.Column="3" Margin="0,0,10,0"/>
-                        <TextBlock Grid.Column="4" Text="Port:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="FtpPortBox" Grid.Column="5" Text="21" Margin="0,0,10,0"/>
-                        <TextBlock Grid.Column="6" Text="Username:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="FtpUsernameBox" Grid.Column="7" Margin="0,0,10,0"/>
-                        <TextBlock Grid.Column="8" Text="Password:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <!-- PasswordBox and this mirror TextBox occupy the same cell, only one
-                             ever visible - PasswordBox can't bind its Password property (by
-                             design, for security), so the eye toggle copies the current value
-                             across when switching between them rather than keeping both
-                             permanently in sync. -->
-                        <Grid Grid.Column="9" Margin="0,0,6,0">
-                            <PasswordBox x:Name="FtpPasswordBox"/>
-                            <TextBox x:Name="FtpPasswordVisibleBox" Visibility="Collapsed"/>
-                        </Grid>
-                        <ToggleButton x:Name="ShowPasswordToggle" Grid.Column="10" Content="&#x1F441;"
-                                      Margin="0,0,10,0" Padding="6,2" FontSize="13"
-                                      Checked="ShowPasswordToggle_Changed" Unchecked="ShowPasswordToggle_Changed"
-                                      ToolTip="Show/hide password"/>
-                        <CheckBox x:Name="RememberLoginCheckBox" Grid.Column="11" Content="Save"
-                                  IsChecked="True" Margin="0,0,10,0" VerticalAlignment="Center"
-                                  ToolTip="Remember this login (host/port/username/password) for next time"/>
-                        <ComboBox x:Name="SavedLoginsComboBox" Grid.Column="12" DisplayMemberPath="Label"
-                                  SelectionChanged="SavedLoginsComboBox_SelectionChanged"
-                                  ToolTip="Quick Connect - servers you've successfully connected to before"/>
-                        <Button x:Name="FtpConnectButton" Grid.Column="14" Content="Connect" Padding="8,4" Click="FtpConnect_Click"/>
-                    </Grid>
-                    <TextBlock x:Name="FtpLoginStatusText" Foreground="DarkRed" TextWrapping="Wrap" Visibility="Collapsed"/>
-                </StackPanel>
-            </Border>
 
             <!-- File list -->
             <Grid Grid.Row="1" Grid.Column="0" Margin="0,0,6,0">
@@ -364,11 +292,76 @@
                      RemoteListBox to upload them to the currently browsed remote directory. -->
                 <Grid x:Name="RemoteBrowserPanelRoot">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="4*"/>
                         <RowDefinition Height="1*" MinHeight="70"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0">
+                    <!-- Login bar - always part of the FTP tab's own content now (not a
+                         separate toggle spanning the full window), so it simply appears
+                         whenever this tab is selected and is never shown alongside the Exif
+                         Tags tab. A WrapPanel (not a fixed-column single-row Grid, which is
+                         what this used to be when it had the full window's width to work
+                         with) so it reflows cleanly in the narrower space this tab actually
+                         has - just the right-hand column, not the whole window. Protocol is
+                         inferred from the port (22 = SFTP, anything else = FTP) rather than a
+                         radio button; FTPS is auto-negotiated by FluentFTP when the server
+                         offers a certificate, so there's no separate encryption toggle either. -->
+                    <Border x:Name="FtpLoginPanel" Grid.Row="0" Margin="0,0,0,8"
+                            Background="#FFF5F5F5" BorderBrush="Gray" BorderThickness="1" Padding="10">
+                        <StackPanel>
+                            <WrapPanel Orientation="Horizontal">
+                                <Ellipse x:Name="ConnectionStatusLight" Width="14" Height="14" Fill="Red"
+                                         Margin="0,0,10,6" VerticalAlignment="Center" ToolTip="Not connected"/>
+                                <!-- Hidden while disconnected; set by FtpConnect_Click once ConnectAsync
+                                     succeeds, from IRemoteFileClient.IsSecure (FtpRemoteClient reports
+                                     FluentFTP's own IsEncrypted after AutoConnect; SftpRemoteClient is
+                                     unconditionally true - SSH is always encrypted). A lock when secure,
+                                     a conspicuous red warning glyph+text when not - "not in the open"
+                                     should be impossible to miss, not just technically discoverable. -->
+                                <TextBlock x:Name="SecurityIndicatorText" VerticalAlignment="Center"
+                                           Margin="0,0,10,6" FontWeight="Bold" Visibility="Collapsed"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,10,6">
+                                    <TextBlock Text="Host:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <TextBox x:Name="FtpHostBox" Width="150"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,10,6">
+                                    <TextBlock Text="Port:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <TextBox x:Name="FtpPortBox" Text="21" Width="50"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,10,6">
+                                    <TextBlock Text="Username:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <TextBox x:Name="FtpUsernameBox" Width="120"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,6,6">
+                                    <TextBlock Text="Password:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <!-- PasswordBox and this mirror TextBox occupy the same cell, only
+                                         one ever visible - PasswordBox can't bind its Password property
+                                         (by design, for security), so the eye toggle copies the current
+                                         value across when switching between them rather than keeping
+                                         both permanently in sync. -->
+                                    <Grid Width="130">
+                                        <PasswordBox x:Name="FtpPasswordBox"/>
+                                        <TextBox x:Name="FtpPasswordVisibleBox" Visibility="Collapsed"/>
+                                    </Grid>
+                                </StackPanel>
+                                <ToggleButton x:Name="ShowPasswordToggle" Content="&#x1F441;"
+                                              Margin="0,0,10,6" Padding="6,2" FontSize="13"
+                                              Checked="ShowPasswordToggle_Changed" Unchecked="ShowPasswordToggle_Changed"
+                                              ToolTip="Show/hide password"/>
+                                <CheckBox x:Name="RememberLoginCheckBox" Content="Save"
+                                          IsChecked="True" Margin="0,0,10,6" VerticalAlignment="Center"
+                                          ToolTip="Remember this login (host/port/username/password) for next time"/>
+                                <ComboBox x:Name="SavedLoginsComboBox" Width="180" Margin="0,0,10,6" DisplayMemberPath="Label"
+                                          SelectionChanged="SavedLoginsComboBox_SelectionChanged"
+                                          ToolTip="Quick Connect - servers you've successfully connected to before"/>
+                                <Button x:Name="FtpConnectButton" Content="Connect" Padding="8,4" Margin="0,0,0,6" Click="FtpConnect_Click"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="FtpLoginStatusText" Foreground="DarkRed" TextWrapping="Wrap" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Border>
+
+                    <DockPanel Grid.Row="1">
                         <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,4" TextWrapping="Wrap">
                             <Run Text="Remote ("/><Run x:Name="RemoteProtocolText" Text="FTP"/><Run Text=") - drag files here to upload"/>
                         </TextBlock>
@@ -444,7 +437,7 @@
                          MainWindow.UploadDroppedFilesAsync) rather than one shared bar/text,
                          since multiple files uploading at once over parallel connections were
                          previously fighting over and overwriting a single shared status line. -->
-                    <Border Grid.Row="1" BorderBrush="Gray" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
+                    <Border Grid.Row="2" BorderBrush="Gray" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Text="Upload Progress" Margin="0,0,0,4"/>
                             <ListView x:Name="UploadProgressListView" ScrollViewer.VerticalScrollBarVisibility="Auto">
