@@ -92,15 +92,6 @@ public partial class MainWindow : Window
     private string _remotePath = "/";
     private readonly ObservableCollection<RemoteEntryItem> RemoteEntries = new();
 
-    // The login bar now lives permanently inside the FTP tab's own content (see the XAML
-    // comment above FtpLoginPanel) rather than being independently toggled - clicking this
-    // just jumps to that tab, same as clicking the tab header itself would.
-    private void FtpButton_Click(object sender, RoutedEventArgs e)
-    {
-        RightPanelTabControl.SelectedItem = FtpTabItem;
-        FtpHostBox.Focus();
-    }
-
     // --- Menu bar: Files > Servers / Book Marks, Transfer > * ---
 
     private void ServersMenuItem_Click(object sender, RoutedEventArgs e)
