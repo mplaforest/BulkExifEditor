@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.0.24" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.1.0" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -430,13 +430,35 @@
 
                     <!-- Upload progress - about 20% of the remote panel's height (the 4*/1*
                          row split above). Each pending/in-progress file gets its OWN row and
-                         OWN progress bar (UploadItem, one per file - see
-                         MainWindow.UploadDroppedFilesAsync) rather than one shared bar/text,
-                         since multiple files uploading at once over parallel connections were
-                         previously fighting over and overwriting a single shared status line. -->
+                         OWN progress bar (UploadItem, one per file - see UploadQueueManager)
+                         rather than one shared bar/text, since multiple files uploading at
+                         once over parallel connections were previously fighting over and
+                         overwriting a single shared status line. The queue itself is
+                         persistent and append-able - dropping more files while uploads are
+                         already running just adds to it, never starts a second overlapping
+                         pool (that used to be a real bug, see UploadQueueManager's own
+                         comment for the root cause). -->
                     <Border Grid.Row="2" BorderBrush="Gray" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
                         <DockPanel>
-                            <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Text="Upload Progress" Margin="0,0,0,4"/>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                <TextBlock DockPanel.Dock="Left" FontWeight="Bold" Text="Upload Progress" VerticalAlignment="Center"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <!-- Unicode glyphs rather than custom icons, consistent with the
+                                         lock/warning glyphs already used elsewhere in this app (the
+                                         security indicator) - stop sign / pause bars / green play /
+                                         retry arrow read clearly at this size without needing new
+                                         image assets. -->
+                                    <Button x:Name="UploadPauseButton" Content="⏸" ToolTip="Pause the upload queue"
+                                            Padding="6,2" Margin="0,0,4,0" IsEnabled="False" Click="UploadPauseButton_Click"/>
+                                    <Button x:Name="UploadResumeButton" Content="▶" ToolTip="Resume the paused upload queue"
+                                            Foreground="Green" FontWeight="Bold" Padding="6,2" Margin="0,0,4,0"
+                                            IsEnabled="False" Click="UploadResumeButton_Click"/>
+                                    <Button x:Name="UploadStopButton" Content="&#x1F6D1;" ToolTip="Stop the upload queue (cancels in-progress and pending files)"
+                                            Padding="6,2" Margin="0,0,4,0" IsEnabled="False" Click="UploadStopButton_Click"/>
+                                    <Button x:Name="UploadRetryFailedButton" Content="🔄 Retry Failed" ToolTip="Re-queue every file that failed to upload"
+                                            Padding="6,2" IsEnabled="False" Click="UploadRetryFailedButton_Click"/>
+                                </StackPanel>
+                            </DockPanel>
                             <ListView x:Name="UploadProgressListView" ScrollViewer.VerticalScrollBarVisibility="Auto">
                                 <ListView.View>
                                     <GridView>

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading;
 using FluentFTP;
 using Renci.SshNet;
 using Renci.SshNet.Sftp;
@@ -37,8 +38,16 @@ public interface IRemoteFileClient : IDisposable
 
     // bytesProgress, if given, reports CUMULATIVE bytes transferred for this one file
     // (0..file size) - used to drive the aggregate upload progress bar across however
-    // many files/connections are uploading at once (see MainWindow.UploadDroppedFilesAsync).
-    Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName, IProgress<long>? bytesProgress = null);
+    // many files/connections are uploading at once (see UploadQueueManager).
+    // Always resumes rather than starting over if a partial copy of this exact file
+    // already exists on the server (from a previous attempt that was paused, canceled, or
+    // failed) - the server's own copy is the source of truth for how far a prior attempt
+    // got, so Pause/Resume/Retry Failed all just call this again rather than needing to
+    // track byte offsets themselves. Canceling cancellationToken stops the transfer
+    // cleanly (throws OperationCanceledException) without corrupting the partial remote
+    // file, so a later call can resume it.
+    Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName,
+        IProgress<long>? bytesProgress = null, CancellationToken cancellationToken = default);
 
     // Opens an ADDITIONAL, independently-connected client using the same credentials, so
     // multiple files can upload over separate connections in parallel - both FluentFTP and
@@ -124,14 +133,29 @@ public sealed class FtpRemoteClient : IRemoteFileClient
             .ToList();
     }
 
-    public async Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName, IProgress<long>? bytesProgress = null)
+    public async Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName,
+        IProgress<long>? bytesProgress = null, CancellationToken cancellationToken = default)
     {
         if (_client == null) throw new InvalidOperationException("Not connected.");
         string remotePath = remoteDirectory.TrimEnd('/') + "/" + remoteFileName;
         IProgress<FtpProgress>? progress = bytesProgress == null
             ? null
             : new Progress<FtpProgress>(p => bytesProgress.Report(p.TransferredBytes));
-        await _client.UploadFile(localPath, remotePath, FtpRemoteExists.Overwrite, createRemoteDir: true, progress: progress);
+        // Resume (not Overwrite) - checks the remote file's current length and uploads only
+        // the missing remainder, continuing a previous attempt that was paused/canceled/
+        // failed partway through. Behaves identically to a fresh upload when no remote file
+        // exists yet.
+        var status = await _client.UploadFile(localPath, remotePath, FtpRemoteExists.Resume, createRemoteDir: true,
+            progress: progress, token: cancellationToken);
+        // FluentFTP's high-level UploadFile does NOT always throw on failure - a missing
+        // local source file, for one, comes back as FtpStatus.Failed with no exception at
+        // all (confirmed directly: an await on a nonexistent local path just silently
+        // returns Failed). Left unchecked, the caller's queue would wrongly mark this item
+        // Done instead of Error, which would make Retry Failed meaningless for exactly this
+        // case - so a Failed status here is turned into a real exception the queue's own
+        // existing catch block already knows how to handle.
+        if (status == FtpStatus.Failed)
+            throw new IOException($"Upload failed (local file \"{localPath}\" may not exist, or the transfer failed).");
     }
 
     public async Task<bool> DirectoryExistsAsync(string path)
@@ -208,24 +232,64 @@ public sealed class SftpRemoteClient : IRemoteFileClient
             .ToList();
     });
 
-    public Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName, IProgress<long>? bytesProgress = null) => Task.Run(() =>
+    public Task UploadFileAsync(string localPath, string remoteDirectory, string remoteFileName,
+        IProgress<long>? bytesProgress = null, CancellationToken cancellationToken = default) => Task.Run(() =>
     {
         if (_client == null) throw new InvalidOperationException("Not connected.");
         string remotePath = remoteDirectory.TrimEnd('/') + "/" + remoteFileName;
         var settings = TransferSettings.Load();
         // SSH.NET has no native rate-limit option (unlike FluentFTP's Config.
-        // UploadRateLimit) - SpeedLimiter throttles manually from the same cumulative-
-        // bytes-uploaded callback already used for progress reporting below.
+        // UploadRateLimit) - SpeedLimiter throttles manually from the same per-chunk loop
+        // used for progress reporting below.
         var limiter = new SpeedLimiter(settings.SpeedLimitEnabled ? settings.UploadLimitKiBs * 1024L : 0);
-        ulong lastUploaded = 0;
-        using var stream = File.OpenRead(localPath);
-        _client.UploadFile(stream, remotePath, canOverride: true, uploaded =>
+
+        // Resume, mirroring FtpRemoteClient.UploadFileAsync's FtpRemoteExists.Resume -
+        // continues a previous attempt that was paused/canceled/failed partway through by
+        // picking up from however many bytes the server already has, instead of starting
+        // over. SSH.NET has no built-in resume mode for uploads (unlike FluentFTP), so this
+        // is done manually: open the remote file for random-access writing and seek both
+        // the local read position and the remote write position to the matching offset.
+        long resumeOffset = 0;
+        if (_client.Exists(remotePath))
         {
-            limiter.Throttle((long)(uploaded - lastUploaded));
-            lastUploaded = uploaded;
-            bytesProgress?.Report((long)uploaded);
-        });
-    });
+            try { resumeOffset = _client.GetAttributes(remotePath).Size; }
+            catch { resumeOffset = 0; }
+        }
+
+        long localLength = new FileInfo(localPath).Length;
+        // A remote file bigger than the local one can't be a legitimate partial upload of
+        // THIS exact file - don't trust it, start over rather than seeking past the local
+        // file's own end.
+        if (resumeOffset > localLength) resumeOffset = 0;
+        if (resumeOffset == localLength)
+        {
+            // Already fully uploaded (e.g. retrying a batch where this particular file had
+            // actually succeeded) - nothing left to send.
+            bytesProgress?.Report(localLength);
+            return;
+        }
+
+        using var localStream = File.OpenRead(localPath);
+        localStream.Seek(resumeOffset, SeekOrigin.Begin);
+
+        using var remoteStream = _client.Open(remotePath, FileMode.OpenOrCreate, FileAccess.Write);
+        remoteStream.Seek(resumeOffset, SeekOrigin.Begin);
+
+        var buffer = new byte[81920];
+        long totalWritten = resumeOffset;
+        bytesProgress?.Report(totalWritten);
+        int read;
+        // Checked BEFORE writing the next chunk (not after) so a cancellation always lands
+        // on a clean chunk boundary in the remote file, never a partially-written one.
+        while ((read = localStream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            remoteStream.Write(buffer, 0, read);
+            totalWritten += read;
+            limiter.Throttle(read);
+            bytesProgress?.Report(totalWritten);
+        }
+    }, cancellationToken);
 
     public async Task<IRemoteFileClient> CloneAsync()
     {

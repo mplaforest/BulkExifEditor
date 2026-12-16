@@ -39,6 +39,7 @@ public partial class MainWindow : Window
         FileListBox.ItemsSource = Files;
         TagGrid.ItemsSource = CurrentTags;
         DuplicateGroupsItemsControl.ItemsSource = DuplicateGroups;
+        InitUploadQueue();
         PopulateSavedLoginsComboBox();
         InitializeTransferMenuCheckedState();
         Files.CollectionChanged += (_, _) => RecomputeLocalPathBreadcrumb();
@@ -296,6 +297,9 @@ public partial class MainWindow : Window
 
         _remoteClient = client;
         _remoteProtocol = protocol;
+        // The primary connection (_remoteClient) is reserved for browsing/listing only from
+        // here on - every upload worker clones its OWN dedicated connection, never this one.
+        _uploadQueue.Configure(() => _remoteClient!.CloneAsync(), () => TransferSettings.Load().ConcurrentTransfers);
         if (RememberLoginCheckBox.IsChecked == true)
         {
             RemoteCredentialStore.SaveOrUpdate(protocol, host, port, username, password);
@@ -465,6 +469,12 @@ public partial class MainWindow : Window
 
     private void RemoteDisconnect_Click(object sender, RoutedEventArgs e)
     {
+        // Each worker's connection is its own dedicated clone (never the primary), so they
+        // don't need the primary to still be open to fail cleanly - but a queue still
+        // churning away against a session the user just explicitly disconnected from would
+        // be confusing, so stop it outright rather than leaving it running invisibly.
+        _uploadQueue.Stop();
+        UpdateUploadQueueButtons();
         _remoteClient?.Dispose();
         _remoteClient = null;
         RemoteEntries.Clear();
@@ -577,122 +587,92 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private async void RemoteListBox_Drop(object sender, DragEventArgs e)
+    private void RemoteListBox_Drop(object sender, DragEventArgs e)
     {
         if (_remoteClient == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         var paths = (string[])e.Data.GetData(DataFormats.FileDrop);
-        await UploadDroppedFilesAsync(paths);
-    }
-
-    // Upper bound on how many simultaneous connections a single upload batch opens (the
-    // primary connection plus clones - see IRemoteFileClient.CloneAsync). User-configurable
-    // 1-5 via File>Transfer>Concurrent Transfers; also keeps a huge drag-drop from
-    // hammering the server with dozens of parallel logins at once.
-    private static int MaxConcurrentUploads => TransferSettings.Load().ConcurrentTransfers;
-
-    private readonly ObservableCollection<UploadItem> UploadItems = new();
-
-    private async Task UploadDroppedFilesAsync(IEnumerable<string> paths)
-    {
-        if (_remoteClient == null) return;
-
         // Only regular files - a dropped folder path can't be uploaded as-is.
         var localFiles = paths.Where(File.Exists).ToList();
         if (localFiles.Count == 0) return;
+        // Safe to call even while the queue is already running - see UploadQueueManager's
+        // own class comment for why (this used to start a SECOND overlapping worker pool
+        // that reused the primary connection, which is exactly what caused the "adding
+        // more files breaks the upload" and "500 Unknown Command" bugs).
+        _uploadQueue.Enqueue(localFiles, _remotePath);
+        UpdateUploadQueueButtons();
+    }
 
-        var uploadedCountBox = new int[1];
-        var errors = new System.Collections.Concurrent.ConcurrentBag<string>();
+    private readonly UploadQueueManager _uploadQueue = new();
 
-        // One row/progress bar PER FILE (not one shared bar) - with several files
-        // uploading at once over parallel connections, a single shared status line/bar
-        // was previously being overwritten by whichever file's callback fired last,
-        // making it look like uploads were stomping on each other.
-        UploadItems.Clear();
-        var itemsByPath = new Dictionary<string, UploadItem>();
-        foreach (var path in localFiles)
+    private void InitUploadQueue()
+    {
+        UploadProgressListView.ItemsSource = _uploadQueue.Items;
+        _uploadQueue.ItemFinished += async () =>
         {
-            var item = new UploadItem(Path.GetFileName(path));
-            itemsByPath[path] = item;
-            UploadItems.Add(item);
-        }
-        UploadProgressListView.ItemsSource = UploadItems;
-
-        // Open additional connections (up to MaxConcurrentUploads total, including the
-        // primary) so files can actually transfer in parallel - both FluentFTP's and
-        // SSH.NET's clients are documented as unsafe for concurrent calls on one instance,
-        // so real parallelism needs real separate connections, not just separate Tasks
-        // sharing the one client. Falls back to fewer connections (down to just the
-        // primary) if a clone attempt fails, rather than aborting the whole upload.
-        var clients = new List<IRemoteFileClient> { _remoteClient };
-        int wantedConnections = Math.Min(MaxConcurrentUploads, localFiles.Count);
-        for (int i = 1; i < wantedConnections; i++)
+            await RequestRemoteRefreshAsync();
+            UpdateUploadQueueButtons();
+        };
+        _uploadQueue.Settled += () =>
         {
-            try { clients.Add(await _remoteClient.CloneAsync()); }
-            catch { break; }
-        }
+            UpdateUploadQueueButtons();
+            int done = _uploadQueue.Items.Count(i => i.State == UploadItemState.Done);
+            int errored = _uploadQueue.Items.Count(i => i.State == UploadItemState.Error);
+            int canceled = _uploadQueue.Items.Count(i => i.State == UploadItemState.Canceled);
+            // Nothing to report if the queue settled empty (e.g. right after Stop cleared
+            // it) - only the items menu actually finished matter for this summary.
+            if (done == 0 && errored == 0 && canceled == 0) return;
 
-        var buckets = new List<string>[clients.Count];
-        for (int i = 0; i < buckets.Length; i++) buckets[i] = new List<string>();
-        for (int i = 0; i < localFiles.Count; i++) buckets[i % buckets.Length].Add(localFiles[i]);
-
-        async Task UploadBucketAsync(IRemoteFileClient client, List<string> files)
-        {
-            foreach (var path in files)
+            ShowStatus($"Upload queue finished: {done} done, {errored} error(s), {canceled} canceled.");
+            if (errored == 0)
             {
-                var item = itemsByPath[path];
-                string name = item.FileName;
-                long fileSize = Math.Max(1, new FileInfo(path).Length);
-                item.Status = "Uploading";
-
-                // Reports THIS file's own percentage only - no shared/aggregate counter to
-                // fight over, so this row is the only thing this callback ever touches.
-                var progress = new Progress<long>(current =>
-                    item.ProgressPercent = Math.Min(100.0, current * 100.0 / fileSize));
-
-                try
-                {
-                    await client.UploadFileAsync(path, _remotePath, name, progress);
-                    item.ProgressPercent = 100;
-                    item.Status = "Done";
-                    Interlocked.Increment(ref uploadedCountBox[0]);
-                    // Refresh the listing as soon as THIS file lands, rather than waiting
-                    // for every parallel upload to finish - coalesced (see
-                    // RequestRemoteRefreshAsync) so a burst of near-simultaneous
-                    // completions across buckets doesn't pile up overlapping re-lists.
-                    await RequestRemoteRefreshAsync();
-                }
-                catch (Exception ex)
-                {
-                    item.Status = "Error";
-                    errors.Add($"{name}: {ex.Message}");
-                }
+                MessageBox.Show(this, $"Upload complete: {done} file(s) uploaded.",
+                    "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Information);
             }
-        }
+            else
+            {
+                var failedNames = string.Join("\n", _uploadQueue.Items
+                    .Where(i => i.State == UploadItemState.Error)
+                    .Select(i => $"{i.FileName}: {i.ErrorMessage}"));
+                MessageBox.Show(this,
+                    $"Upload queue finished: {done} done, {errored} error(s).\n\nFailed:\n{failedNames}\n\n" +
+                    "Use Retry Failed in the upload panel to try them again.",
+                    "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        };
+    }
 
-        await Task.WhenAll(buckets.Select((bucket, i) => UploadBucketAsync(clients[i], bucket)));
+    private void UpdateUploadQueueButtons()
+    {
+        bool running = _uploadQueue.State == UploadQueueState.Running;
+        bool paused = _uploadQueue.State == UploadQueueState.Paused;
+        UploadPauseButton.IsEnabled = running;
+        UploadResumeButton.IsEnabled = paused;
+        UploadStopButton.IsEnabled = running || paused;
+        UploadRetryFailedButton.IsEnabled = _uploadQueue.HasFailedItems;
+    }
 
-        // Only dispose the EXTRA connections opened above - the primary one stays open
-        // for continued browsing.
-        foreach (var extra in clients.Skip(1)) extra.Dispose();
+    private void UploadPauseButton_Click(object sender, RoutedEventArgs e)
+    {
+        _uploadQueue.Pause();
+        UpdateUploadQueueButtons();
+    }
 
-        int uploaded = uploadedCountBox[0];
-        await RequestRemoteRefreshAsync();
-        ShowStatus($"Uploaded {uploaded} of {localFiles.Count} file(s) to {_remotePath}" +
-            (clients.Count > 1 ? $" using {clients.Count} parallel connections." : "."));
+    private void UploadResumeButton_Click(object sender, RoutedEventArgs e)
+    {
+        _uploadQueue.Resume();
+        UpdateUploadQueueButtons();
+    }
 
-        // A popup, not just the status-bar line above - easy to miss a one-line status
-        // message, especially for a transfer that took long enough to walk away from.
-        if (errors.IsEmpty)
-        {
-            MessageBox.Show(this, $"Upload complete: {uploaded} of {localFiles.Count} file(s) uploaded to {_remotePath}.",
-                "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        else
-        {
-            MessageBox.Show(this, $"Transfer finished: {uploaded} of {localFiles.Count} file(s) uploaded to {_remotePath}.\n\n" +
-                "Some files could not be uploaded:\n" + string.Join("\n", errors),
-                "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+    private void UploadStopButton_Click(object sender, RoutedEventArgs e)
+    {
+        _uploadQueue.Stop();
+        UpdateUploadQueueButtons();
+    }
+
+    private void UploadRetryFailedButton_Click(object sender, RoutedEventArgs e)
+    {
+        _uploadQueue.RetryFailed();
+        UpdateUploadQueueButtons();
     }
 
     // --- Map ---
