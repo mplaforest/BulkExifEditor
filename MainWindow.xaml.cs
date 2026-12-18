@@ -379,9 +379,13 @@ public partial class MainWindow : Window
         ShowStatus($"Connected to {host}.");
     }
 
-    private async Task RemoteNavigateAsync(string path)
+    // Returns whether navigation actually succeeded - used by the typed-path Enter handler
+    // (RemotePathEditBox_KeyDown) to decide whether to revert to breadcrumb view (success)
+    // or leave the edit box showing the bad path alongside its error (failure), rather than
+    // silently discarding what was typed - same reasoning as Mark1Ftp's own navigateTo().
+    private async Task<bool> RemoteNavigateAsync(string path)
     {
-        if (_remoteClient == null) return;
+        if (_remoteClient == null) return false;
 
         RemoteStatusText.Visibility = Visibility.Collapsed;
         List<RemoteEntry> entries;
@@ -393,7 +397,7 @@ public partial class MainWindow : Window
         {
             RemoteStatusText.Text = $"Could not list \"{path}\": {ex.Message}";
             RemoteStatusText.Visibility = Visibility.Visible;
-            return;
+            return false;
         }
 
         _remotePath = path;
@@ -403,6 +407,7 @@ public partial class MainWindow : Window
         if (path != "/") RemoteEntries.Add(RemoteEntryItem.ParentDirectory());
         foreach (var entry in entries)
             RemoteEntries.Add(RemoteEntryItem.FromEntry(entry));
+        return true;
     }
 
     private bool _remoteRefreshInFlight;
@@ -487,6 +492,47 @@ public partial class MainWindow : Window
     {
         if (sender is Hyperlink { Tag: string path }) await RemoteNavigateAsync(path);
     }
+
+    // Clicking an actual breadcrumb segment already routed through
+    // RemotePathSegment_Click above and marked the event handled (Hyperlink.Click sets
+    // e.Handled on the way up) - this only fires for a click that fell through to blank
+    // space past the segments, same trigger Mark1Ftp's own address bar uses.
+    private void RemotePathText_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.Handled) return;
+        RemotePathEditBox.Text = _remotePath;
+        RemotePathText.Visibility = Visibility.Collapsed;
+        RemotePathEditBox.Visibility = Visibility.Visible;
+        RemotePathEditBox.Focus();
+        RemotePathEditBox.SelectAll();
+    }
+
+    private void ExitRemotePathEditMode()
+    {
+        RemotePathEditBox.Visibility = Visibility.Collapsed;
+        RemotePathText.Visibility = Visibility.Visible;
+    }
+
+    private async void RemotePathEditBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            string typed = RemotePathEditBox.Text.Trim();
+            if (typed.Length == 0) typed = "/";
+            bool ok = await RemoteNavigateAsync(typed);
+            if (ok) ExitRemotePathEditMode();
+            // On failure, stay in edit mode with what was typed still showing - the error
+            // itself already appears in RemoteStatusText below.
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            ExitRemotePathEditMode();
+        }
+    }
+
+    private void RemotePathEditBox_LostFocus(object sender, RoutedEventArgs e) => ExitRemotePathEditMode();
 
     private void RemoteDisconnect_Click(object sender, RoutedEventArgs e)
     {

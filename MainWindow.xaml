@@ -375,12 +375,21 @@
                              segment below (including the root "/") is already a one-click
                              shortcut to any ancestor directory, making a dedicated Up button
                              redundant. -->
-                        <!-- Clickable breadcrumb - each path segment navigates to that
-                             segment's directory when clicked (see
-                             UpdateRemotePathBreadcrumb/RemotePathSegment_Click). Populated in
-                             code rather than bound to a single Text string. -->
-                        <TextBlock x:Name="RemotePathText" DockPanel.Dock="Top" FontFamily="Consolas" Foreground="Gray"
-                                   TextWrapping="Wrap" Margin="0,0,0,6"/>
+                        <!-- Explorer-style editable path bar, same pattern as Mark1Ftp's own
+                             remote breadcrumb: clicking a segment navigates there (unchanged,
+                             see UpdateRemotePathBreadcrumb/RemotePathSegment_Click); clicking
+                             blank space past the segments instead swaps in a plain editable
+                             text field (RemotePathEditBox, same cell, toggled via Visibility)
+                             pre-filled with the raw current path, selected+focused - Enter
+                             navigates there (reverting only on success, so a typo stays
+                             visible with its error rather than silently discarded) and
+                             Escape/losing focus reverts without navigating. -->
+                        <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <TextBlock x:Name="RemotePathText" FontFamily="Consolas" Foreground="Gray"
+                                       TextWrapping="Wrap" MouseLeftButtonDown="RemotePathText_MouseLeftButtonDown"/>
+                            <TextBox x:Name="RemotePathEditBox" FontFamily="Consolas" Visibility="Collapsed"
+                                     KeyDown="RemotePathEditBox_KeyDown" LostFocus="RemotePathEditBox_LostFocus"/>
+                        </Grid>
                         <TextBlock x:Name="RemoteStatusText" DockPanel.Dock="Top" Foreground="DarkRed"
                                    TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
                         <!-- GridView (not the file list's custom template) since this is
