@@ -46,6 +46,20 @@ public class UploadQueueManager
     public bool HasOutstandingWork => _pending.Count > 0 || _activeWorkers > 0;
     public bool HasFailedItems => Items.Any(i => i.State == UploadItemState.Error);
 
+    // Cumulative across every batch since the last ResetSessionTally() call (see
+    // FtpConnect_Click), NOT reset by Enqueue's own Items.Clear() below - this is what
+    // lets the session tally shown at the bottom of the FTP panel keep counting across
+    // multiple upload batches even though the per-file list itself only ever shows the
+    // most recent one.
+    public int SessionUploadedCount { get; private set; }
+    public int SessionFailedCount { get; private set; }
+
+    public void ResetSessionTally()
+    {
+        SessionUploadedCount = 0;
+        SessionFailedCount = 0;
+    }
+
     private readonly List<UploadItem> _pending = new();
     private int _activeWorkers;
     private CancellationTokenSource _pauseCts = new();
@@ -66,6 +80,14 @@ public class UploadQueueManager
 
     public void Enqueue(IEnumerable<string> localPaths, string remoteDirectory)
     {
+        // Starting a genuinely fresh batch (nothing left pending or running from whatever
+        // came before) clears out that previous batch's rows first, so the panel doesn't
+        // just keep accumulating every file ever uploaded this session - dropping more
+        // files onto an ALREADY-running/paused queue instead keeps appending exactly as
+        // before (HasOutstandingWork is true then), which must never be disrupted - see
+        // this class's own comment on why that used to be a real bug.
+        if (!HasOutstandingWork) Items.Clear();
+
         foreach (var path in localPaths)
         {
             var item = new UploadItem(path, remoteDirectory);
@@ -178,6 +200,7 @@ public class UploadQueueManager
                     await client.UploadFileAsync(item.LocalPath, item.RemoteDirectory, item.FileName, progress, linked.Token);
                     item.ProgressPercent = 100;
                     item.State = UploadItemState.Done;
+                    SessionUploadedCount++;
                     ItemFinished?.Invoke();
                 }
                 catch (OperationCanceledException)
@@ -200,6 +223,7 @@ public class UploadQueueManager
                 {
                     item.State = UploadItemState.Error;
                     item.ErrorMessage = ex.Message;
+                    SessionFailedCount++;
                     ItemFinished?.Invoke();
                 }
             }

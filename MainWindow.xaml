@@ -292,8 +292,9 @@
                 <Grid x:Name="RemoteBrowserPanelRoot">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="4*"/>
-                        <RowDefinition Height="1*" MinHeight="70"/>
+                        <RowDefinition Height="2*"/>
+                        <RowDefinition Height="1*" MinHeight="120"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <!-- Login bar - always part of the FTP tab's own content now (not a
@@ -430,7 +431,7 @@
                         </ListView>
                     </DockPanel>
 
-                    <!-- Upload progress - about 20% of the remote panel's height (the 4*/1*
+                    <!-- Upload progress - a third of the remote panel's height (the 2*/1*
                          row split above). Each pending/in-progress file gets its OWN row and
                          OWN progress bar (UploadItem, one per file - see UploadQueueManager)
                          rather than one shared bar/text, since multiple files uploading at
@@ -479,6 +480,13 @@
                             </ListView>
                         </DockPanel>
                     </Border>
+
+                    <!-- Cumulative tally for the whole connected session (see
+                         UploadQueueManager.SessionUploadedCount/SessionFailedCount) - unlike
+                         the per-file rows above, this is never cleared when a fresh upload
+                         batch starts, only when a new connection resets the session itself. -->
+                    <TextBlock x:Name="UploadSessionTallyText" Grid.Row="3" Margin="0,6,0,0"
+                               FontStyle="Italic" Foreground="Gray" TextWrapping="Wrap"/>
                 </Grid>
             </TabItem>
             </TabControl>

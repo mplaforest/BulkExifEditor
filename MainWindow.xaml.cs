@@ -300,6 +300,10 @@ public partial class MainWindow : Window
         // The primary connection (_remoteClient) is reserved for browsing/listing only from
         // here on - every upload worker clones its OWN dedicated connection, never this one.
         _uploadQueue.Configure(() => _remoteClient!.CloneAsync(), () => TransferSettings.Load().ConcurrentTransfers);
+        // A fresh connection is a fresh FTP session - the cumulative tally at the bottom
+        // of the FTP tab starts over, rather than carrying a total across unrelated sites.
+        _uploadQueue.ResetSessionTally();
+        UpdateUploadSessionTallyText();
         if (RememberLoginCheckBox.IsChecked == true)
         {
             RemoteCredentialStore.SaveOrUpdate(protocol, host, port, username, password);
@@ -607,10 +611,12 @@ public partial class MainWindow : Window
     private void InitUploadQueue()
     {
         UploadProgressListView.ItemsSource = _uploadQueue.Items;
+        UpdateUploadSessionTallyText();
         _uploadQueue.ItemFinished += async () =>
         {
             await RequestRemoteRefreshAsync();
             UpdateUploadQueueButtons();
+            UpdateUploadSessionTallyText();
         };
         _uploadQueue.Settled += () =>
         {
@@ -623,22 +629,26 @@ public partial class MainWindow : Window
             if (done == 0 && errored == 0 && canceled == 0) return;
 
             ShowStatus($"Upload queue finished: {done} done, {errored} error(s), {canceled} canceled.");
-            if (errored == 0)
-            {
-                MessageBox.Show(this, $"Upload complete: {done} file(s) uploaded.",
-                    "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            else
-            {
-                var failedNames = string.Join("\n", _uploadQueue.Items
-                    .Where(i => i.State == UploadItemState.Error)
-                    .Select(i => $"{i.FileName}: {i.ErrorMessage}"));
-                MessageBox.Show(this,
-                    $"Upload queue finished: {done} done, {errored} error(s).\n\nFailed:\n{failedNames}\n\n" +
-                    "Use Retry Failed in the upload panel to try them again.",
-                    "Transfer Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
+            // Session tally is already current - every ItemFinished (which always fires
+            // before this) keeps it live-updated, including for the very last item.
+            // Kept deliberately brief - which files/why is already visible at a glance in
+            // the upload panel itself (now a third of the FTP tab, see MainWindow.xaml),
+            // so the popup doesn't need to repeat per-file detail.
+            MessageBox.Show(this, "The FTP upload is complete.",
+                "Transfer Complete", MessageBoxButton.OK,
+                errored == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
         };
+    }
+
+    // Cumulative across the whole connected session (see UploadQueueManager.
+    // SessionUploadedCount/SessionFailedCount - NOT reset by a fresh batch clearing the
+    // per-file list), shown as a persistent line at the very bottom of the FTP tab so the
+    // user can see a running total without it ever being cleared alongside file rows.
+    private void UpdateUploadSessionTallyText()
+    {
+        UploadSessionTallyText.Text = _uploadQueue.SessionFailedCount == 0
+            ? $"Session total: {_uploadQueue.SessionUploadedCount} file(s) uploaded."
+            : $"Session total: {_uploadQueue.SessionUploadedCount} file(s) uploaded, {_uploadQueue.SessionFailedCount} failed.";
     }
 
     private void UpdateUploadQueueButtons()
