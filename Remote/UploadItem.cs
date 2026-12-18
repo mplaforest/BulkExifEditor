@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 
 namespace ExifBatchEditor.Remote;
 
-public enum UploadItemState { Pending, Uploading, Paused, Done, Error, Canceled }
+public enum UploadItemState { Pending, Uploading, Paused, Done, Error, Canceled, Skipped }
 
 // One row in the Upload Progress list (see MainWindow.xaml's UploadProgressListView) - one
 // instance per file in the queue, each with its OWN progress bar, so multiple files
@@ -51,8 +51,15 @@ public class UploadItem : INotifyPropertyChanged
         UploadItemState.Done => "Done",
         UploadItemState.Error => $"Error: {ErrorMessage}",
         UploadItemState.Canceled => "Canceled",
+        UploadItemState.Skipped => "Skipped",
         _ => "",
     };
+
+    // Set the first (and only the first) time this item is dequeued for upload - guards
+    // the name-conflict check (see UploadQueueManager.ResolveConflictAsync) so a file the
+    // user already made a decision about doesn't get asked again on every Pause/Resume or
+    // Retry Failed of the SAME item, only once per genuinely new file.
+    public bool ConflictChecked { get; set; }
 
     private double _progressPercent;
     public double ProgressPercent

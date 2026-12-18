@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.1.2" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.1.3" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -201,8 +201,12 @@
                  tabs the user switches between freely - connecting no longer forces the Exif
                  editor out of view, and vice versa (see FtpConnect_Click/RemoteDisconnect_Click,
                  which just flip SelectedItem rather than toggling Visibility on each panel). -->
-            <Grid Grid.Row="1" Grid.Column="2" Margin="6,0,0,0">
-            <TabControl x:Name="RightPanelTabControl">
+            <!-- RowSpan toggles between 1 (normal) and 3 (spanning down through the splitter
+                 row into the Edit+Map row below) based on which tab is selected - see
+                 RightPanelTabControl_SelectionChanged. Column 0 (File List/Preview) is a
+                 completely separate Grid column and is never affected by this. -->
+            <Grid x:Name="RightTabPanelRoot" Grid.Row="1" Grid.RowSpan="1" Grid.Column="2" Margin="6,0,0,0">
+            <TabControl x:Name="RightPanelTabControl" SelectionChanged="RightPanelTabControl_SelectionChanged">
             <TabItem x:Name="ExifTabItem" Header="Exif Tags">
             <Grid>
                 <Grid.RowDefinitions>
@@ -492,7 +496,10 @@
             </TabControl>
             </Grid>
 
-            <GridSplitter Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>
+            <!-- ColumnSpan shrinks to just column 0 while the FTP tab has taken over column
+                 2's share of this row (see RightPanelTabControl_SelectionChanged) - otherwise
+                 this would visually cut across the middle of the now-expanded FTP panel. -->
+            <GridSplitter x:Name="MainHorizontalSplitter" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Stretch" VerticalAlignment="Center" Height="12" Background="LightGray"/>
 
             <!-- Preview: hovering a thumbnail in the file list for 1 second shows a larger
                  version here (see Thumbnail_MouseEnter/Leave in MainWindow.xaml.cs). Also
@@ -531,8 +538,10 @@
             <GridSplitter Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
 
             <!-- Edit + Map, nested here since this region still needs its own internal split
-                 (col0 above is now shared with the file list, not part of this split). -->
-            <Grid Grid.Row="3" Grid.Column="2" Margin="6,0,0,0">
+                 (col0 above is now shared with the file list, not part of this split).
+                 Collapsed while the FTP tab is selected, which instead stretches down to
+                 cover this same column 2 row - see RightPanelTabControl_SelectionChanged. -->
+            <Grid x:Name="EditMapPanelRoot" Grid.Row="3" Grid.Column="2" Margin="6,0,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="340"/>
                     <ColumnDefinition Width="12"/>

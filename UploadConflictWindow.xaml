@@ -1,0 +1,26 @@
+<Window x:Class="ExifBatchEditor.UploadConflictWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="File Already Exists" Height="190" Width="420"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="MessageText" Grid.Row="0" TextWrapping="Wrap" VerticalAlignment="Center"/>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,6">
+            <Button Content="Overwrite" Width="100" Margin="0,0,8,0" Click="Overwrite_Click" IsDefault="True"/>
+            <Button Content="Skip" Width="100" Click="Skip_Click"/>
+        </StackPanel>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Overwrite All" Width="100" Margin="0,0,8,0" Click="OverwriteAll_Click"
+                    ToolTip="Use this choice for every remaining conflict in this upload"/>
+            <Button Content="Skip All" Width="100" Click="SkipAll_Click"
+                    ToolTip="Use this choice for every remaining conflict in this upload"/>
+        </StackPanel>
+    </Grid>
+</Window>

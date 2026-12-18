@@ -88,6 +88,23 @@ public partial class MainWindow : Window
     // ConnectionStatusLight is the at-a-glance connected indicator; the Connect button
     // itself also doubles as Disconnect once connected.
 
+    // Edit/Map (EditMapPanelRoot) and the right-side tab panel (RightTabPanelRoot) share
+    // column 2 of MainContentPanelRoot's Grid, split across two rows (a splitter row sits
+    // between them) - Preview, in column 0, is a completely separate column and is never
+    // touched by this. While the FTP tab is selected, Edit/Map (irrelevant there - nothing
+    // is being EXIF-edited while just browsing/uploading) is hidden and the tab panel
+    // instead grows a RowSpan to cover that now-freed space too, giving the FTP tab (and
+    // Upload Progress within it) substantially more height. Reverts the moment Exif Tags
+    // is selected again, by the user or programmatically (FtpConnect_Click/
+    // RemoteDisconnect_Click, which both just flip RightPanelTabControl.SelectedItem).
+    private void RightPanelTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        bool ftpActive = RightPanelTabControl.SelectedItem == FtpTabItem;
+        Grid.SetRowSpan(RightTabPanelRoot, ftpActive ? 3 : 1);
+        EditMapPanelRoot.Visibility = ftpActive ? Visibility.Collapsed : Visibility.Visible;
+        MainHorizontalSplitter.SetValue(Grid.ColumnSpanProperty, ftpActive ? 1 : 3);
+    }
+
     private IRemoteFileClient? _remoteClient;
     private RemoteProtocol _remoteProtocol;
     private string _remotePath = "/";
@@ -618,17 +635,14 @@ public partial class MainWindow : Window
             UpdateUploadQueueButtons();
             UpdateUploadSessionTallyText();
         };
-        _uploadQueue.Settled += () =>
+        _uploadQueue.Settled += (done, errored, canceled, skipped) =>
         {
             UpdateUploadQueueButtons();
-            int done = _uploadQueue.Items.Count(i => i.State == UploadItemState.Done);
-            int errored = _uploadQueue.Items.Count(i => i.State == UploadItemState.Error);
-            int canceled = _uploadQueue.Items.Count(i => i.State == UploadItemState.Canceled);
             // Nothing to report if the queue settled empty (e.g. right after Stop cleared
-            // it) - only the items menu actually finished matter for this summary.
-            if (done == 0 && errored == 0 && canceled == 0) return;
+            // it) - only actual outcomes matter for this summary.
+            if (done == 0 && errored == 0 && canceled == 0 && skipped == 0) return;
 
-            ShowStatus($"Upload queue finished: {done} done, {errored} error(s), {canceled} canceled.");
+            ShowStatus($"Upload queue finished: {done} done, {errored} error(s), {canceled} canceled, {skipped} skipped.");
             // Session tally is already current - every ItemFinished (which always fires
             // before this) keeps it live-updated, including for the very last item.
             // Kept deliberately brief - which files/why is already visible at a glance in
@@ -637,6 +651,12 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "The FTP upload is complete.",
                 "Transfer Complete", MessageBoxButton.OK,
                 errored == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        };
+        _uploadQueue.ConflictPrompt = fileName =>
+        {
+            var dlg = new UploadConflictWindow(fileName) { Owner = this };
+            dlg.ShowDialog();
+            return Task.FromResult(dlg.Result);
         };
     }
 
