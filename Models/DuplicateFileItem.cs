@@ -10,13 +10,15 @@ public class DuplicateFileItem : INotifyPropertyChanged
 {
     private const int ThumbnailPixelWidth = 200;
 
-    public FileEntry Entry { get; }
-    public string FilePath => Entry.FilePath;
-    public string FileName => Entry.FileName;
+    public string FilePath { get; }
+    public string FileName { get; }
 
     // Loaded at this larger size on demand (only for files that actually end up in a
     // duplicate group - a small subset of everything scanned), separate from FileEntry's
-    // own small 48px list thumbnail.
+    // own small 48px list thumbnail. Null when the file isn't something that can be
+    // decoded as an image at all (Block Search's exact-content-hash match works on any
+    // file type, not just photos) - the panel simply shows the filename text in that case,
+    // same as it already does for any file whose thumbnail failed to load.
     public BitmapSource? Thumbnail { get; }
 
     private bool _isSelected;
@@ -31,10 +33,25 @@ public class DuplicateFileItem : INotifyPropertyChanged
         }
     }
 
+    // Quick Search: entry is already fully loaded (a successfully-opened photo, by
+    // construction) - reuse it for the larger preview rather than re-decoding from disk.
     public DuplicateFileItem(FileEntry entry)
     {
-        Entry = entry;
+        FilePath = entry.FilePath;
+        FileName = entry.FileName;
         Thumbnail = entry.LoadPreview(ThumbnailPixelWidth);
+    }
+
+    // Block Search: a plain path, not necessarily a photo at all - FileEntry can't be
+    // constructed for e.g. a PDF or video (its constructor requires ImageFile.FromFile to
+    // succeed), so this decodes a thumbnail directly and simply ends up with Thumbnail
+    // null for anything that isn't a decodable image.
+    public DuplicateFileItem(string filePath)
+    {
+        FilePath = filePath;
+        FileName = System.IO.Path.GetFileName(filePath);
+        int orientation = FileEntry.TryGetOrientationFromPath(filePath);
+        Thumbnail = FileEntry.TryLoadBitmap(filePath, ThumbnailPixelWidth, orientation);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

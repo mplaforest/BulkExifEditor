@@ -135,6 +135,16 @@ public class FileEntry : INotifyPropertyChanged
     private static BitmapSource? TryLoadThumbnail(string path, int orientation) =>
         TryLoadBitmap(path, ThumbnailPixelWidth, orientation);
 
+    // Reads EXIF orientation directly from a path, without needing an already-loaded
+    // FileEntry/ImageFile - used by DuplicateFileItem's path-only constructor (Block
+    // Search can hand it a file that isn't a photo at all, which ImageFile.FromFile can't
+    // open; this just falls back to upright/1 in that case rather than throwing).
+    internal static int TryGetOrientationFromPath(string path)
+    {
+        try { return GetOrientation(ImageFile.FromFile(path)); }
+        catch { return 1; }
+    }
+
     // Decoded on demand (not precomputed/cached like Thumbnail) since it's only needed
     // while the file list's hover-preview panel is showing this entry - re-reads
     // orientation fresh in case the EXIF tag was edited since this entry was loaded.
@@ -146,7 +156,9 @@ public class FileEntry : INotifyPropertyChanged
     public BitmapSource? LoadFullResolutionBitmap() =>
         TryLoadBitmap(FilePath, 0, GetOrientation(Image));
 
-    private static BitmapSource? TryLoadBitmap(string path, int pixelWidth, int orientation)
+    // Internal (not private) so DuplicateFileItem's path-only constructor can reuse this
+    // exact decode path for a file that may not have an ImageFile/FileEntry at all.
+    internal static BitmapSource? TryLoadBitmap(string path, int pixelWidth, int orientation)
     {
         try
         {

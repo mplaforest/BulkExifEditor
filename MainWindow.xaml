@@ -28,12 +28,14 @@
                 <Separator/>
                 <MenuItem Header="Find Duplicates">
                     <!-- Quick Search is the fast, metadata-based scan (file size + EXIF-
-                         preferred timestamp + dimensions/Make/Model/GPS corroboration);
-                         Block Search reads every byte of every file and groups by exact
-                         content hash instead - slower but definitive. Both prompt for
-                         their own folder and populate the same results panel below. -->
-                    <MenuItem Header="Quick Search..." Click="QuickSearchMenuItem_Click"/>
-                    <MenuItem Header="Block Search..." Click="BlockSearchMenuItem_Click"/>
+                         preferred timestamp + dimensions/Make/Model/GPS corroboration) -
+                         photos only, since it needs EXIF to compare. Block Search reads
+                         every byte of every file in the folder (any file type, not just
+                         photos) and groups by exact content hash instead - slower but
+                         definitive. Both prompt for their own folder and populate the
+                         same results panel below. -->
+                    <MenuItem Header="Quick Search (Photos)..." Click="QuickSearchMenuItem_Click"/>
+                    <MenuItem Header="Block Search (All Files)..." Click="BlockSearchMenuItem_Click"/>
                 </MenuItem>
                 <Separator/>
                 <!-- Servers edits one saved login's connection details at a time (host/port/

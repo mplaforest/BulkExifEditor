@@ -1128,15 +1128,20 @@ public partial class MainWindow : Window
     // their own folder and share the same picker/progress/results-population flow below,
     // only the actual scan function differs.
     private async void QuickSearchMenuItem_Click(object sender, RoutedEventArgs e) =>
-        await RunDuplicateScanAsync("Select folder to scan for duplicate photos (Quick Search)",
-            (dir, progress) => Task.Run(() => DuplicateFinder.FindDuplicateGroups(dir, recursive: true, progress)));
+        await RunDuplicateScanAsync<FileEntry>("Select folder to scan for duplicate photos (Quick Search)",
+            (dir, progress) => Task.Run(() => DuplicateFinder.FindDuplicateGroups(dir, recursive: true, progress)),
+            entry => new DuplicateFileItem(entry));
 
+    // Block Search matches by exact byte-for-byte content hash, which needs no EXIF to
+    // compare - unlike Quick Search, it scans every file in the folder, not just photos.
     private async void BlockSearchMenuItem_Click(object sender, RoutedEventArgs e) =>
-        await RunDuplicateScanAsync("Select folder to scan for duplicate photos (Block Search)",
-            (dir, progress) => Task.Run(() => DuplicateFinder.FindDuplicateGroupsByHash(dir, recursive: true, progress)));
+        await RunDuplicateScanAsync<string>("Select folder to scan for duplicate files (Block Search)",
+            (dir, progress) => Task.Run(() => DuplicateFinder.FindDuplicateGroupsByHash(dir, recursive: true, progress)),
+            path => new DuplicateFileItem(path));
 
-    private async Task RunDuplicateScanAsync(string dialogTitle,
-        Func<string, IProgress<(int Done, int Total)>, Task<(List<List<FileEntry>> Groups, List<string> Errors)>> scan)
+    private async Task RunDuplicateScanAsync<T>(string dialogTitle,
+        Func<string, IProgress<(int Done, int Total)>, Task<(List<List<T>> Groups, List<string> Errors)>> scan,
+        Func<T, DuplicateFileItem> toItem)
     {
         var dlg = new Microsoft.Win32.OpenFolderDialog { Title = dialogTitle };
 
@@ -1159,7 +1164,7 @@ public partial class MainWindow : Window
         LoadingStatusText.Text = "Scanning for duplicate files...";
         LoadingProgressBar.Value = 0;
 
-        List<List<FileEntry>> groups;
+        List<List<T>> groups;
         List<string> errors;
         try
         {
@@ -1180,7 +1185,7 @@ public partial class MainWindow : Window
 
         DuplicateGroups.Clear();
         foreach (var group in groups)
-            DuplicateGroups.Add(new DuplicateGroupViewModel(group.Select(f => new DuplicateFileItem(f))));
+            DuplicateGroups.Add(new DuplicateGroupViewModel(group.Select(toItem)));
 
         UpdateDuplicateFinderHeader(dlg.FolderName);
 

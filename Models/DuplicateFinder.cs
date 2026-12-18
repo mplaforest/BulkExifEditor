@@ -69,27 +69,33 @@ public static class DuplicateFinder
     }
 
     // The Block-Level Scan button's full re-scan - independent of FindDuplicateGroups
-    // above (which stays exactly as it was), every .jpg/.jpeg under rootDirectory gets
-    // hashed and grouped by EXACT byte-for-byte content match, no metadata involved at
-    // all. Slower than the metadata scan (reads every byte of every file instead of just
-    // the EXIF header + a thumbnail decode) but definitive - the real ground truth the
-    // metadata scan is only ever approximating.
-    public static (List<List<FileEntry>> Groups, List<string> Errors) FindDuplicateGroupsByHash(
+    // above (which stays exactly as it was), every file under rootDirectory (any type,
+    // not just photos - unlike the metadata scan, exact content hashing needs no EXIF to
+    // compare, so there is no reason to restrict it to images) gets hashed and grouped by
+    // EXACT byte-for-byte content match, no metadata involved at all. Slower than the
+    // metadata scan (reads every byte of every file instead of just the EXIF header + a
+    // thumbnail decode) but definitive - the real ground truth the metadata scan is only
+    // ever approximating. Returns plain paths rather than FileEntry (which requires a
+    // file ExifLibrary can open as an image) specifically so a non-photo duplicate - a
+    // PDF, a video, anything - doesn't get rejected as an "error" just for not being a
+    // photo; DuplicateFileItem's path-only constructor displays these using a plain file
+    // read instead of FileEntry's image-only one.
+    public static (List<List<string>> Groups, List<string> Errors) FindDuplicateGroupsByHash(
         string rootDirectory, bool recursive, IProgress<(int Done, int Total)>? progress = null)
     {
         var errors = new List<string>();
-        var paths = ListJpegFiles(rootDirectory, recursive, errors);
-        if (paths == null) return (new List<List<FileEntry>>(), errors);
+        var paths = ListAllFiles(rootDirectory, recursive, errors);
+        if (paths == null) return (new List<List<string>>(), errors);
 
-        var byHash = new Dictionary<string, List<FileEntry>>();
+        var byHash = new Dictionary<string, List<string>>();
         int done = 0;
         foreach (var path in paths)
         {
             try
             {
                 string hash = ComputeFileHash(path);
-                if (!byHash.TryGetValue(hash, out var list)) byHash[hash] = list = new List<FileEntry>();
-                list.Add(new FileEntry(path));
+                if (!byHash.TryGetValue(hash, out var list)) byHash[hash] = list = new List<string>();
+                list.Add(path);
             }
             catch (Exception ex)
             {
@@ -111,6 +117,21 @@ public static class DuplicateFinder
                     recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
                 .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
                             f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"Could not list files in \"{rootDirectory}\": {ex.Message}");
+            return null;
+        }
+    }
+
+    private static List<string>? ListAllFiles(string rootDirectory, bool recursive, List<string> errors)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(rootDirectory, "*.*",
+                    recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
                 .ToList();
         }
         catch (Exception ex)
