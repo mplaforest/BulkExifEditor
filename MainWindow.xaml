@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.1.4" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.1.5" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -196,6 +196,20 @@
             </Grid>
 
             <GridSplitter Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Background="LightGray"/>
+
+            <!-- Shares the splitter's own cell (Row 1, Column 1) rather than taking a
+                 column of its own - sits on top of it, pointing at the right panel. Only
+                 shown once FTP/SFTP is actually connected (see FtpConnect_Click/
+                 RemoteDisconnect_Click/UpdateUploadArrowState) - clicking it uploads
+                 whatever's currently selected in the file list to the current remote
+                 directory, same as dragging those files onto the remote pane. -->
+            <Button x:Name="UploadArrowButton" Grid.Row="1" Grid.Column="1"
+                    Width="24" Height="40" Padding="0" BorderThickness="0" Background="Transparent"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Visibility="Collapsed" Click="UploadArrowButton_Click"
+                    ToolTip="Upload the selected files to the connected server">
+                <TextBlock Text="&#x25B6;" FontSize="18" FontWeight="Bold" Foreground="#FF2E7D32"/>
+            </Button>
 
             <!-- Right side: tag grid + bulk panel, and the remote FTP/SFTP browser, as two
                  tabs the user switches between freely - connecting no longer forces the Exif

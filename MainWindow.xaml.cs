@@ -352,6 +352,7 @@ public partial class MainWindow : Window
                 "this connection (including the password just sent) is in the open, not encrypted.";
         }
         SecurityIndicatorText.Visibility = Visibility.Visible;
+        UpdateUploadArrowState();
 
         ConnectionLogStore.Append(new ConnectionLogEntry
         {
@@ -547,6 +548,7 @@ public partial class MainWindow : Window
         RemoteEntries.Clear();
         RemoteListBox.ItemsSource = null;
         SecurityIndicatorText.Visibility = Visibility.Collapsed;
+        UpdateUploadArrowState();
 
         ConnectionStatusLight.Fill = Brushes.Red;
         ConnectionStatusLight.ToolTip = "Not connected";
@@ -667,6 +669,32 @@ public partial class MainWindow : Window
         // more files breaks the upload" and "500 Unknown Command" bugs).
         _uploadQueue.Enqueue(localFiles, _remotePath);
         UpdateUploadQueueButtons();
+    }
+
+    // Same upload entry point as dragging files onto the remote pane (RemoteListBox_Drop),
+    // just triggered from the file list's own selection instead of a drag-drop gesture -
+    // see UploadArrowButton in MainWindow.xaml, shown only once connected (see
+    // UpdateUploadArrowState).
+    private void UploadArrowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteClient == null) return;
+        var localFiles = SelectedEntries.Select(f => f.FilePath).ToList();
+        if (localFiles.Count == 0) return;
+        _uploadQueue.Enqueue(localFiles, _remotePath);
+        UpdateUploadQueueButtons();
+        // Brings the FTP tab into view so the upload that was just started is actually
+        // visible, same as connecting already does - clicking the arrow is itself a "send
+        // these to the FTP tab" action.
+        RightPanelTabControl.SelectedItem = FtpTabItem;
+    }
+
+    // Visible only once FTP/SFTP is actually connected (FtpConnect_Click/
+    // RemoteDisconnect_Click); enabled only when the file list has something selected to
+    // send - a visible-but-inert arrow when nothing is selected would be confusing.
+    private void UpdateUploadArrowState()
+    {
+        UploadArrowButton.Visibility = _remoteClient != null ? Visibility.Visible : Visibility.Collapsed;
+        UploadArrowButton.IsEnabled = FileListBox.SelectedItems.Count > 0;
     }
 
     private readonly UploadQueueManager _uploadQueue = new();
@@ -2190,6 +2218,7 @@ public partial class MainWindow : Window
         UpdateMap();
         ShowPreviewFor(_currentEntry);
         UpdateSelectedCountText();
+        UpdateUploadArrowState();
     }
 
     private void UpdateSelectedCountText()
