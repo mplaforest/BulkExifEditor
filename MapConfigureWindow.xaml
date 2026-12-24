@@ -1,0 +1,19 @@
+<Window x:Class="ExifBatchEditor.MapConfigureWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Map Configuration" Width="460" SizeToContent="Height" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="14">
+        <TextBlock TextWrapping="Wrap" Margin="0,0,0,10"
+                   Text="Enter a Google Maps JavaScript API key to enable the Map panel. Get one from the Google Cloud Console (APIs &amp; Services &gt; Credentials) with the Maps JavaScript API enabled for the project."/>
+
+        <TextBlock Text="Google Maps API Key:" Margin="0,0,0,4"/>
+        <TextBox x:Name="ApiKeyBox" Margin="0,0,0,10"/>
+
+        <TextBlock x:Name="ErrorText" Foreground="DarkRed" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,10"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="SaveButton" Content="Save" Padding="12,4" Margin="0,0,8,0" Click="Save_Click" IsDefault="True"/>
+            <Button Content="Cancel" Padding="12,4" IsCancel="True"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

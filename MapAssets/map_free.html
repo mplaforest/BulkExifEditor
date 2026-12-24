@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="https://map.local/leaflet/leaflet.css" />
+<style>html,body,#map{height:100%;margin:0;padding:0;}</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://map.local/leaflet/leaflet.js"></script>
+<script>
+  // Free fallback map (OpenStreetMap tiles via Leaflet, no API key needed) - shown instead
+  // of map.html whenever no Google Maps API key is configured (File > Map > Configure...,
+  // see MainWindow.xaml.cs's GoogleMapsApiKeyStore/InitMapAsync/CurrentMapPageUrl). Needs no
+  // script injected from C# - Leaflet is loaded directly above, so this page is fully
+  // functional the instant it loads.
+  //
+  // Implements the SAME setMarkers(points, guesses) contract map.html does, so UpdateMap()'s
+  // C# call site doesn't need to know or care which page is actually loaded. `guesses`
+  // (approximate locations guessed from a filename, e.g. "Bomoseen Vermont Vt") are accepted
+  // but silently ignored here - that feature depends on Google's Geocoder, which has no
+  // equivalent wired up for the free map. Real GPS-tagged photos (`points`) still get full
+  // pin/click support.
+  var map = L.map('map', { zoomControl: true }).setView([20, 0], 2);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+
+  var markers = [];
+
+  function setMarkers(points, guesses) {
+    markers.forEach(function(m) { map.removeLayer(m); });
+    markers = [];
+
+    var latLngs = [];
+    points.forEach(function(p) {
+      var m = L.marker([p.Lat, p.Lon]).addTo(map).bindTooltip(p.Name);
+      m.on('click', function() { selectFile(p.Name); });
+      markers.push(m);
+      latLngs.push([p.Lat, p.Lon]);
+    });
+
+    if (latLngs.length === 1) {
+      map.setView(latLngs[0], 14);
+    } else if (latLngs.length > 1) {
+      // Mirrors map.html's own fitBounds+clamp - several points very close together
+      // shouldn't zoom all the way to street level.
+      map.fitBounds(latLngs, { maxZoom: 16, padding: [20, 20] });
+    } else {
+      map.setView([20, 0], 2);
+    }
+  }
+
+  // Clicking an existing pin selects that file in the main list instead of setting its
+  // location, so the two gestures don't collide - same split map.html uses.
+  function selectFile(name) {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({ type: 'selectFile', name: name });
+    }
+  }
+
+  // Clicking open map area (not a marker, which stops its own click from bubbling here)
+  // sends the clicked coordinates to the C# host.
+  map.on('click', function(e) {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({ type: 'setLocation', lat: e.latlng.lat, lng: e.latlng.lng });
+    }
+  });
+</script>
+</body>
+</html>

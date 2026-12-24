@@ -129,6 +129,15 @@ public partial class MainWindow : Window
         new LogsWindow { Owner = this }.ShowDialog();
     }
 
+    private void MapConfigureMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new MapConfigureWindow { Owner = this };
+        // Reloads the map with whatever key was just saved - see InitMapAsync's
+        // _mapCoreInitialized fast path for why this is safe to call again rather than only
+        // ever once at startup.
+        if (window.ShowDialog() == true) _ = InitMapAsync();
+    }
+
     private void SpeedMenuItem_Click(object sender, RoutedEventArgs e)
     {
         new SpeedLimitWindow { Owner = this }.ShowDialog();
@@ -784,35 +793,54 @@ public partial class MainWindow : Window
     private bool _mapReady;
     private string? _pendingMapScript;
 
+    // Set once the WebView2 core + event handlers are wired up (the one-time part of
+    // InitMapAsync below) - lets a later call (File>Map>Configure saving a new/changed key)
+    // just reload the already-initialized view instead of re-subscribing every handler a
+    // second time, which would otherwise fire each of them twice per event from then on.
+    private bool _mapCoreInitialized;
+
+    // True for the whole span of the one-time setup below (EnsureCoreWebView2Async through
+    // the first Navigate) - guards against a reentrant call (e.g. Configure's Save firing
+    // moments after app startup, before the constructor's own initial InitMapAsync call has
+    // finished) racing it and double-subscribing every event handler. A call that arrives
+    // during this window just no-ops rather than queuing its own reload - safe, because the
+    // in-flight setup's own NavigationCompleted handler already re-reads the key fresh from
+    // disk when it fires, so it picks up whatever Save just wrote without needing to be told.
+    private bool _mapInitInProgress;
+
+    // map.html (Google Maps - needs a configured key, but also geocodes filename-guessed
+    // place names via Google's Geocoder) when a key is configured; map_free.html
+    // (OpenStreetMap tiles via a locally-bundled Leaflet, no key needed, real GPS pins only -
+    // see that file's own comment for why filename-guessed pins aren't supported there)
+    // otherwise. Re-evaluated on every reload (not just the first navigation), so adding a
+    // key via File>Map>Configure switches a currently-free map over to the Google one live.
+    private static string CurrentMapPageUrl =>
+        GoogleMapsApiKeyStore.TryRead() != null ? "https://map.local/map.html" : "https://map.local/map_free.html";
+
     private async Task InitMapAsync()
     {
         try
         {
-            string mapAssetsDir = Path.Combine(AppContext.BaseDirectory, "MapAssets");
-
-            // Never committed to git (see .gitignore) - read locally at runtime so the key
-            // doesn't have to live in any file that gets pushed to GitHub. If it's missing,
-            // degrade gracefully instead of loading a broken, key-less Google Maps page.
-            string keyPath = Path.Combine(mapAssetsDir, "GoogleMapsApiKey.txt");
-            if (!File.Exists(keyPath))
+            if (_mapCoreInitialized)
             {
-                MapView.Visibility = Visibility.Collapsed;
-                MapUnavailableText.Text = "Map unavailable - no Google Maps API key found " +
-                    "(expected MapAssets\\GoogleMapsApiKey.txt next to the exe).";
-                MapUnavailableText.Visibility = Visibility.Visible;
+                // Already wired up from an earlier call - just reload, possibly switching
+                // between map.html/map_free.html if the key situation changed since.
+                MapView.CoreWebView2.Navigate(CurrentMapPageUrl);
                 return;
             }
-            string apiKey = File.ReadAllText(keyPath).Trim();
 
+            if (_mapInitInProgress) return;
+            _mapInitInProgress = true;
+
+            string mapAssetsDir = Path.Combine(AppContext.BaseDirectory, "MapAssets");
             await MapView.EnsureCoreWebView2Async();
 
-            // Served from a local virtual host (MapAssets\map.html, bundled with the app)
-            // rather than NavigateToString - a real origin behaves more predictably in
-            // WebView2. map.html itself has no key in it; the Google Maps script tag is
-            // injected below, after the page loads, with the key read above. Markers are
-            // updated afterward in place via ExecuteScriptAsync (setMarkers) rather than
-            // re-navigating, so the user's pan/zoom isn't reset every time the file
-            // selection changes.
+            // Served from a local virtual host (MapAssets\*, bundled with the app) rather
+            // than NavigateToString - a real origin behaves more predictably in WebView2,
+            // and lets map.html/map_free.html reference local sibling assets (Leaflet's own
+            // JS/CSS/images) with plain relative-feeling URLs. Markers are updated afterward
+            // in place via ExecuteScriptAsync (setMarkers) rather than re-navigating, so the
+            // user's pan/zoom isn't reset every time the file selection changes.
             MapView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "map.local", mapAssetsDir, CoreWebView2HostResourceAccessKind.Allow);
 
@@ -820,11 +848,19 @@ public partial class MainWindow : Window
 
             MapView.NavigationCompleted += (_, _) =>
             {
-                string loadGoogle =
-                    "var s=document.createElement('script');" +
-                    $"s.src='https://maps.googleapis.com/maps/api/js?key={apiKey}&callback=initMap';" +
-                    "document.head.appendChild(s);";
-                _ = MapView.CoreWebView2.ExecuteScriptAsync(loadGoogle);
+                // Only map.html needs a script injected (its own markup has no key baked
+                // in, by design - see its own comment); map_free.html already loaded
+                // everything it needs (Leaflet + inline script) directly in its own <script>
+                // tags, nothing to inject.
+                string? currentKey = GoogleMapsApiKeyStore.TryRead();
+                if (currentKey != null)
+                {
+                    string loadGoogle =
+                        "var s=document.createElement('script');" +
+                        $"s.src='https://maps.googleapis.com/maps/api/js?key={currentKey}&callback=initMap';" +
+                        "document.head.appendChild(s);";
+                    _ = MapView.CoreWebView2.ExecuteScriptAsync(loadGoogle);
+                }
 
                 _mapReady = true;
                 if (_pendingMapScript != null)
@@ -834,12 +870,17 @@ public partial class MainWindow : Window
                     _ = MapView.CoreWebView2.ExecuteScriptAsync(script);
                 }
             };
-            MapView.CoreWebView2.Navigate("https://map.local/map.html");
+            MapView.CoreWebView2.Navigate(CurrentMapPageUrl);
+            _mapCoreInitialized = true;
+            _mapInitInProgress = false;
+            MapView.Visibility = Visibility.Visible;
+            MapUnavailableText.Visibility = Visibility.Collapsed;
         }
         catch
         {
             // Most likely the WebView2 Runtime isn't installed - degrade gracefully
             // rather than crashing the whole app over an optional feature.
+            _mapInitInProgress = false;
             MapView.Visibility = Visibility.Collapsed;
             MapUnavailableText.Visibility = Visibility.Visible;
         }
