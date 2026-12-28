@@ -110,6 +110,18 @@ public partial class MainWindow : Window
     private string _remotePath = "/";
     private readonly ObservableCollection<RemoteEntryItem> RemoteEntries = new();
 
+    // Guards every use of the PRIMARY remote connection (_remoteClient) against overlapping
+    // commands - FluentFTP/SSH.NET's client classes are not safe to use concurrently from a
+    // single instance. Uploads already avoid this entirely (each worker clones its own
+    // dedicated connection - see UploadQueueManager); this is specifically for the primary
+    // connection's own listing/rename/delete/create-folder operations, all driven from the
+    // UI thread but each with their own await point, during which the UI thread is free to
+    // process OTHER input - e.g. pressing F5 to refresh while a Delete initiated moments
+    // earlier is still in flight. Two FTP/SFTP commands actually overlapping on the wire
+    // this way is the most likely explanation for a raw, otherwise-unexplained
+    // NullReferenceException surfacing from deep inside the library on an occasional F5.
+    private readonly SemaphoreSlim _remoteClientGate = new(1, 1);
+
     // --- Menu bar: Files > Servers / Book Marks, Transfer > * ---
 
     private void ServersMenuItem_Click(object sender, RoutedEventArgs e)
@@ -399,6 +411,7 @@ public partial class MainWindow : Window
 
         RemoteStatusText.Visibility = Visibility.Collapsed;
         List<RemoteEntry> entries;
+        await _remoteClientGate.WaitAsync();
         try
         {
             entries = await _remoteClient.ListDirectoryAsync(path);
@@ -408,6 +421,10 @@ public partial class MainWindow : Window
             RemoteStatusText.Text = $"Could not list \"{path}\": {ex.Message}";
             RemoteStatusText.Visibility = Visibility.Visible;
             return false;
+        }
+        finally
+        {
+            _remoteClientGate.Release();
         }
 
         _remotePath = path;
@@ -589,6 +606,7 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true) return;
 
         string path = CombineRemotePath(_remotePath, dialog.ResultNewName);
+        await _remoteClientGate.WaitAsync();
         try
         {
             await _remoteClient.CreateDirectoryAsync(path);
@@ -597,6 +615,10 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(this, $"Could not create folder \"{dialog.ResultNewName}\": {ex.Message}", "New Folder", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
+        }
+        finally
+        {
+            _remoteClientGate.Release();
         }
 
         await RequestRemoteRefreshAsync();
@@ -610,6 +632,7 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true || dialog.ResultNewName == item.Name) return;
 
         string path = CombineRemotePath(_remotePath, item.Name);
+        await _remoteClientGate.WaitAsync();
         try
         {
             await _remoteClient.RenameAsync(path, dialog.ResultNewName);
@@ -618,6 +641,10 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(this, $"Could not rename \"{item.Name}\": {ex.Message}", "Rename", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
+        }
+        finally
+        {
+            _remoteClientGate.Release();
         }
 
         await RequestRemoteRefreshAsync();
@@ -640,17 +667,25 @@ public partial class MainWindow : Window
         if (confirm != MessageBoxResult.Yes) return;
 
         var errors = new List<string>();
-        foreach (var item in items)
+        await _remoteClientGate.WaitAsync();
+        try
         {
-            string path = CombineRemotePath(_remotePath, item.Name);
-            try
+            foreach (var item in items)
             {
-                await _remoteClient.DeleteAsync(path, item.IsDirectory);
+                string path = CombineRemotePath(_remotePath, item.Name);
+                try
+                {
+                    await _remoteClient.DeleteAsync(path, item.IsDirectory);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{item.Name}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                errors.Add($"{item.Name}: {ex.Message}");
-            }
+        }
+        finally
+        {
+            _remoteClientGate.Release();
         }
 
         if (errors.Count > 0)
@@ -1169,8 +1204,15 @@ public partial class MainWindow : Window
         return common.Count == 0 ? "" : string.Join(Path.DirectorySeparatorChar, common);
     }
 
+    // Whatever UpdateLocalPathBreadcrumb last rendered - remembered so
+    // LocalPathText_MouseLeftButtonDown has something to pre-fill LocalPathEditBox with
+    // (mirrors _remotePath's role on the FTP side, just without a live "current directory"
+    // backing it).
+    private string _localDisplayedPath = "";
+
     private void UpdateLocalPathBreadcrumb(string path)
     {
+        _localDisplayedPath = path;
         LocalPathText.Inlines.Clear();
         if (string.IsNullOrEmpty(path)) return;
 
@@ -1200,6 +1242,84 @@ public partial class MainWindow : Window
         if (sender is not Hyperlink { Tag: string path } || !Directory.Exists(path)) return;
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
     }
+
+    // Same editable-path-bar pattern as the FTP panel's RemotePathText/RemotePathEditBox,
+    // just with "add" semantics instead of "navigate" (see this Grid's own XAML comment) -
+    // clicking an actual breadcrumb segment above already routed through
+    // LocalPathSegment_Click and marked the event handled, so this only fires for a click
+    // that fell through to blank space past the segments.
+    private void LocalPathText_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.Handled) return;
+        LocalPathEditBox.Text = _localDisplayedPath;
+        LocalPathText.Visibility = Visibility.Collapsed;
+        LocalPathEditBox.Visibility = Visibility.Visible;
+        LocalPathEditBox.Focus();
+        LocalPathEditBox.SelectAll();
+    }
+
+    private void ExitLocalPathEditMode()
+    {
+        LocalPathEditBox.Visibility = Visibility.Collapsed;
+        LocalPathText.Visibility = Visibility.Visible;
+    }
+
+    // Enter adds the typed folder's top-level .jpg/.jpeg files to whatever's already
+    // loaded - the exact same operation as Add Folders..., just driven by a typed path
+    // instead of a folder-browser dialog result. Stays in edit mode with an inline error on
+    // failure (bad path, unreadable folder, nothing matching) rather than a modal popup, so
+    // a typo stays visible and easy to fix - same reasoning as the FTP side's
+    // RemotePathEditBox_KeyDown.
+    private async void LocalPathEditBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            string typed = LocalPathEditBox.Text.Trim();
+            if (typed.Length == 0) { ExitLocalPathEditMode(); return; }
+
+            LocalPathStatusText.Visibility = Visibility.Collapsed;
+
+            if (!Directory.Exists(typed))
+            {
+                LocalPathStatusText.Text = $"Folder not found: \"{typed}\"";
+                LocalPathStatusText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            List<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(typed, "*.*", SearchOption.TopDirectoryOnly)
+                    .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                                f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                LocalPathStatusText.Text = $"Could not read \"{typed}\": {ex.Message}";
+                LocalPathStatusText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            if (files.Count == 0)
+            {
+                LocalPathStatusText.Text = $"No .jpg/.jpeg files found directly in \"{typed}\" (subfolders are not searched).";
+                LocalPathStatusText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            await LoadFilesAsync(files);
+            ExitLocalPathEditMode();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            ExitLocalPathEditMode();
+        }
+    }
+
+    private void LocalPathEditBox_LostFocus(object sender, RoutedEventArgs e) => ExitLocalPathEditMode();
 
     private async void AddFiles_Click(object sender, RoutedEventArgs e)
     {

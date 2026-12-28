@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="clr-namespace:ExifBatchEditor.Converters"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="EXIF Batch Metadata Editor v4.1.6" Height="1100" Width="1740"
+        Title="EXIF Batch Metadata Editor v4.1.7" Height="1100" Width="1740"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
@@ -104,9 +104,18 @@
                      pattern as the FTP panel's RemotePathText. Clicking a segment opens that
                      folder in Explorer (see UpdateLocalPathBreadcrumb/LocalPathSegment_Click) -
                      there's no "browse" concept on this side since files are individually
-                     loaded, possibly from more than one folder. -->
-                <TextBlock x:Name="LocalPathText" DockPanel.Dock="Top" FontFamily="Consolas" Foreground="Gray"
-                           TextWrapping="Wrap" Margin="0,0,0,6"/>
+                     loaded, possibly from more than one folder, so clicking blank space past
+                     the segments and typing a path + Enter ADDS that folder's files (same as
+                     Add Folders...) rather than replacing the list - see
+                     LocalPathEditBox_KeyDown. -->
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <TextBlock x:Name="LocalPathText" FontFamily="Consolas" Foreground="Gray"
+                               TextWrapping="Wrap" MouseLeftButtonDown="LocalPathText_MouseLeftButtonDown"/>
+                    <TextBox x:Name="LocalPathEditBox" FontFamily="Consolas" Visibility="Collapsed"
+                             KeyDown="LocalPathEditBox_KeyDown" LostFocus="LocalPathEditBox_LostFocus"/>
+                </Grid>
+                <TextBlock x:Name="LocalPathStatusText" DockPanel.Dock="Top" Foreground="DarkRed"
+                           TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
                 <!-- GridView (not a plain ItemTemplate) so this lines up with the FTP panel's
                      column layout for visual consistency - Name stays the always-live
                      editable TextBox from before; Size/Type/Modified/GPS are read-only. -->
