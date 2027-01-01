@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -37,6 +39,12 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         FileListBox.ItemsSource = Files;
+        // Sorts the VIEW only (via CollectionViewSource, not the underlying Files
+        // collection's own order) - Name and Modified are clickable, same as Explorer's
+        // column headers (see FileListColumnHeader_Click). GridViewColumnHeader.Click
+        // bubbles up through the ListView, so one handler here covers every column header
+        // rather than needing one per column in XAML.
+        FileListBox.AddHandler(GridViewColumnHeader.ClickEvent, new RoutedEventHandler(FileListColumnHeader_Click));
         TagGrid.ItemsSource = CurrentTags;
         DuplicateGroupsItemsControl.ItemsSource = DuplicateGroups;
         InitUploadQueue();
@@ -1160,10 +1168,48 @@ public partial class MainWindow : Window
 
     // All currently selected files in the list, in list order (first selected = template
     // shown in the tag grid). Tag edits/adds/removals apply to every entry in this set.
-    private List<FileEntry> SelectedEntries =>
-        FileListBox.SelectedItems.Cast<FileEntry>().OrderBy(f => Files.IndexOf(f)).ToList();
+    // Ordered by the CURRENT sorted view (see FileListColumnHeader_Click), not Files' own
+    // raw insertion order - otherwise "first selected" would silently stop matching what's
+    // actually on top visually the moment the list is sorted by Name/Modified.
+    private List<FileEntry> SelectedEntries
+    {
+        get
+        {
+            var visualOrder = CollectionViewSource.GetDefaultView(Files).Cast<FileEntry>().ToList();
+            return FileListBox.SelectedItems.Cast<FileEntry>().OrderBy(f => visualOrder.IndexOf(f)).ToList();
+        }
+    }
 
     // --- File list management ---
+
+    // Toggles ascending/descending on a repeat click of the same column - standard
+    // Explorer-style behavior. Only Name and Modified are sortable per explicit request;
+    // clicking any other column header (Size/Type/GPS/the thumbnail column) is a no-op.
+    // Sorts the ListView's VIEW only (CollectionViewSource), never reorders Files itself -
+    // nothing else in this app (drag-drop order, undo, etc.) should be affected by what the
+    // user happens to have the list sorted by at the moment.
+    private void FileListColumnHeader_Click(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not GridViewColumnHeader { Column: { } column } || column.Header is not string headerText)
+            return;
+
+        string? sortProperty = headerText switch
+        {
+            "Name" => nameof(FileEntry.FileName),
+            "Modified" => nameof(FileEntry.LastModifiedText),
+            _ => null,
+        };
+        if (sortProperty == null) return;
+
+        var view = CollectionViewSource.GetDefaultView(Files);
+        var existing = view.SortDescriptions.FirstOrDefault();
+        ListSortDirection direction = existing.PropertyName == sortProperty && existing.Direction == ListSortDirection.Ascending
+            ? ListSortDirection.Descending
+            : ListSortDirection.Ascending;
+
+        view.SortDescriptions.Clear();
+        view.SortDescriptions.Add(new SortDescription(sortProperty, direction));
+    }
 
     // Shows the folder the loaded files live in, as a clickable breadcrumb - same visual
     // pattern as the FTP panel's path, but there's no "current directory being browsed"

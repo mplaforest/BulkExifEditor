@@ -13,7 +13,7 @@
 // statically-named sibling file avoids both problems entirely.
 
 #define MyAppName "EXIF Batch Metadata Editor"
-#define MyAppVersion "4.1.7"
+#define MyAppVersion "4.2.0"
 #define MyAppPublisher "Mark LaForest"
 #define CoreExeName "EBME-Setup-" + MyAppVersion + "-core.exe"
 

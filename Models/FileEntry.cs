@@ -54,9 +54,61 @@ public class FileEntry : INotifyPropertyChanged
     public FileEntry(string path)
     {
         FilePath = path;
-        Image = ImageFile.FromFile(path);
+        Image = LoadImageFile(path);
         Thumbnail = TryLoadThumbnail(path, GetOrientation(Image));
         HasGps = ComputeHasGps(Image);
+    }
+
+    // Some cameras/software write a non-standard trailing "Z" (Zulu/UTC marker) directly
+    // after an EXIF date/time tag's value - e.g. "2007:09:16 02:03:58Z" instead of the
+    // spec's plain "YYYY:MM:DD HH:MM:SS" - which ExifLibNet's own ToDateTime parser cannot
+    // handle (it throws FormatException trying to int.Parse the seconds substring with the
+    // stray Z still attached). That single bad tag aborts ExifLibNet's ENTIRE EXIF parse,
+    // not just that one property, so the whole file would otherwise fail to load. Confirmed
+    // against two real files that hit exactly this (FormatException: "The input string
+    // '58Z'/'17Z' was not in a correct format"). Falls back to loading from a SANITIZED
+    // in-memory copy (the real file on disk is never touched) only when the normal load
+    // throws this specific error - anything else still surfaces as a real load failure.
+    private static ImageFile LoadImageFile(string path)
+    {
+        try
+        {
+            return ImageFile.FromFile(path);
+        }
+        catch (FormatException)
+        {
+            byte[] sanitized = SanitizeExifDateTimeFields(File.ReadAllBytes(path));
+            using var stream = new MemoryStream(sanitized);
+            return ImageFile.FromStream(stream);
+        }
+    }
+
+    // Scans for the canonical 19-byte EXIF datetime payload "YYYY:MM:DD HH:MM:SS" anywhere
+    // in the file and, if the very next byte is a literal 'Z', overwrites just that one byte
+    // with a null terminator. Overwriting in place (never inserting/removing bytes) keeps
+    // every other byte offset in the file valid - JPEG/EXIF IFDs are full of absolute/
+    // relative offsets that a length change would silently corrupt.
+    private static byte[] SanitizeExifDateTimeFields(byte[] data)
+    {
+        var result = (byte[])data.Clone();
+        for (int i = 0; i + 19 < result.Length; i++)
+        {
+            if (result[i + 19] == (byte)'Z' && IsCanonicalDateTime(result, i))
+                result[i + 19] = 0;
+        }
+        return result;
+    }
+
+    private static bool IsCanonicalDateTime(byte[] data, int offset)
+    {
+        bool Digit(int i) => data[offset + i] is >= (byte)'0' and <= (byte)'9';
+        bool Ch(int i, char c) => data[offset + i] == (byte)c;
+        return Digit(0) && Digit(1) && Digit(2) && Digit(3) && Ch(4, ':') &&
+               Digit(5) && Digit(6) && Ch(7, ':') &&
+               Digit(8) && Digit(9) && Ch(10, ' ') &&
+               Digit(11) && Digit(12) && Ch(13, ':') &&
+               Digit(14) && Digit(15) && Ch(16, ':') &&
+               Digit(17) && Digit(18);
     }
 
     private static bool ComputeHasGps(ImageFile image) =>

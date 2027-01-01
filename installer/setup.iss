@@ -1,5 +1,5 @@
 #define MyAppName "EXIF Batch Metadata Editor"
-#define MyAppVersion "4.1.7"
+#define MyAppVersion "4.2.0"
 #define MyAppPublisher "Mark LaForest"
 #define MyAppExeName "ExifBatchEditor.exe"
 
